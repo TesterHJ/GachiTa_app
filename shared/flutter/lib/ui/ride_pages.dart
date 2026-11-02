@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:typed_data';
 
-import 'package:flutter/cupertino.dart' show CupertinoPicker;
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
+import '../core/kakao_navi_service.dart';
 import '../core/team_features.dart';
 import '../features/companion/controller.dart';
 import '../features/companion/models.dart';
@@ -10,31 +12,23 @@ import '../features/companion/screens.dart'
     show ProfileAvatar, CompanionModuleNotice, showCompanionProfile;
 import 'gachita_theme.dart';
 
-const _primary = GachiTaTheme.primary;
-const _primaryLight = GachiTaTheme.primaryLight;
+const _primary = Color(0xFF4A6BFF);
+const _primaryLight = Color(0xFFF3F6FF);
 const _taxi = GachiTaTheme.taxi;
 const _ink = GachiTaTheme.ink;
 const _muted = GachiTaTheme.muted;
 const _subtle = GachiTaTheme.subtle;
 const _canvas = GachiTaTheme.canvas;
 const _line = GachiTaTheme.line;
-const _warning = GachiTaTheme.warning;
+const _warning = Color(0xFFFF4848);
 const _danger = GachiTaTheme.danger;
 const _success = Color(0xFF1DB36B);
 
 String rideDateLabel(DateTime value) {
-  final date = value.toLocal(), now = DateTime.now();
-  final day = DateTime(date.year, date.month, date.day);
-  final today = DateTime(now.year, now.month, now.day);
-  final label = day == today
-      ? '오늘'
-      : day == DateTime(now.year, now.month, now.day + 1)
-      ? '내일'
-      : '${date.month}/${date.day}';
-  return '$label ${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
+  final date = value.toLocal();
+  return DateFormat('M월 d일(E) HH:mm', 'ko').format(date);
 }
 
-// Presentation reads server records; it never creates replacement ride data.
 class _RideView {
   const _RideView(this.record, this.controller, this.userId);
   final RideRecord record;
@@ -46,16 +40,18 @@ class _RideView {
   String get host => record.host.name;
   String get condition => record.condition;
   String get when => rideDateLabel(record.departureAt);
-  int get people => record.participants.length;
+  int get people =>
+      record.participants.isEmpty ? 1 : record.participants.length;
   int get capacity => record.capacity;
   bool get full => record.status != 'recruiting' || people >= capacity;
+  bool get isAlmostFull => (capacity - people) == 1 && !full;
   bool get inProgress =>
       record.departedAt != null &&
-      record.endedAt == null &&
-      ['recruiting', 'full'].contains(record.status);
+          record.endedAt == null &&
+          ['recruiting', 'full'].contains(record.status);
   bool get isMine =>
       record.host.id == userId ||
-      record.participants.any((m) => m.user.id == userId);
+          record.participants.any((m) => m.user.id == userId);
   List<UserSummary> get participants =>
       record.participants.map((m) => m.user).toList();
   ProfileStats? get stats => controller.featureReady(CompanionFeature.profile)
@@ -120,7 +116,7 @@ class RideEmptyState extends StatelessWidget {
           padding: const EdgeInsets.all(16),
           child: Text(detail!, textAlign: TextAlign.center),
         ),
-      ?action,
+      if (action != null) action!,
     ],
   );
 }
@@ -153,23 +149,23 @@ class _LiveFrame extends StatelessWidget {
               child: controller.loading && snapshot == null
                   ? const CircularProgressIndicator()
                   : Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.all(20),
-                          child: Text(
-                            error ?? '정보를 불러오지 못했어요.',
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: controller.loading
-                              ? null
-                              : controller.refresh,
-                          child: const Text('다시 불러오기'),
-                        ),
-                      ],
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Text(
+                      error ?? '정보를 불러오지 못했어요.',
+                      textAlign: TextAlign.center,
                     ),
+                  ),
+                  TextButton(
+                    onPressed: controller.loading
+                        ? null
+                        : controller.refresh,
+                    child: const Text('다시 불러오기'),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
@@ -223,15 +219,9 @@ class _LiveFrame extends StatelessWidget {
   }
 }
 
-class _FeedFilters extends InheritedWidget {
-  const _FeedFilters({required this.pick, required super.child});
-  final void Function(BuildContext, String) pick;
-  static _FeedFilters of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<_FeedFilters>()!;
-  @override
-  bool updateShouldNotify(_FeedFilters oldWidget) => true;
-}
-
+// ============================================================================
+// [커스텀 복원] 메인 홈 화면
+// ============================================================================
 class GachiTaHomePage extends StatefulWidget {
   const GachiTaHomePage({
     super.key,
@@ -251,333 +241,748 @@ class GachiTaHomePage extends StatefulWidget {
 }
 
 class _GachiTaHomePageState extends State<GachiTaHomePage> {
-  String _sort = '출발 임박순', _origin = '', _destination = '', _query = '';
-  DateTime? _day;
-  TimeOfDay? _time;
-  int _seats = 0;
-  Set<String>? _nearbyIds;
-  bool _searching = false;
-  bool get _filtered =>
-      _origin.isNotEmpty ||
-      _destination.isNotEmpty ||
-      _query.isNotEmpty ||
-      _day != null ||
-      _time != null ||
-      _seats > 0 ||
-      _nearbyIds != null;
+  List<SpotItem> _spots = [];
+
+  // 거점 필터 조건
+  SpotItem? _filterDepartureSpot;
+  SpotItem? _filterDestinationSpot;
+
+  // 상단 빠른 필터 조건
+  bool _filterOnlyToday = false;
+  bool _filterOnlyImminent = false;
+  DateTime? _filterSelectedDate;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSpots();
+  }
+
+  Future<void> _loadSpots() async {
+    final spots = await KakaoNaviService.fetchSpots();
+    if (mounted) {
+      setState(() => _spots = spots);
+    }
+  }
+
   void _reset() => setState(() {
-    _origin = '';
-    _destination = '';
-    _query = '';
-    _day = null;
-    _time = null;
-    _seats = 0;
-    _nearbyIds = null;
+    _filterOnlyToday = false;
+    _filterOnlyImminent = false;
+    _filterSelectedDate = null;
+    _filterDepartureSpot = null;
+    _filterDestinationSpot = null;
   });
-  Future<void> _pick(BuildContext context, String label) async {
-    if (label == '반경') {
-      if (widget.onSearchNearby == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('위치 검색 기능이 연결되면 반경 검색을 사용할 수 있어요.')),
-        );
-        return;
-      }
-      if (_searching) return;
-      setState(() => _searching = true);
-      try {
-        final result = await widget.onSearchNearby!(context);
-        if (mounted && result != null) setState(() => _nearbyIds = result);
-      } catch (_) {
-        if (context.mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(const SnackBar(content: Text('위치 검색 결과를 불러오지 못했어요.')));
-        }
-      } finally {
-        if (mounted) setState(() => _searching = false);
-      }
-      return;
-    }
-    if (label == '시간') {
-      final picked = await showTimePicker(
-        context: context,
-        initialTime: _time ?? TimeOfDay.now(),
-      );
-      if (mounted && picked != null) setState(() => _time = picked);
-      return;
-    }
-    if (label == '출발지' || label == '도착지' || label == '검색') {
-      final rows = widget.controller.snapshot?.rides ?? <RideRecord>[];
-      final places =
-          rows
-              .expand((r) => [r.from, r.to])
-              .where((v) => v.trim().isNotEmpty)
-              .toSet()
-              .toList()
-            ..sort();
-      final current = label == '출발지'
-          ? _origin
-          : label == '도착지'
-          ? _destination
-          : _query;
-      final picked = await showModalBottomSheet<String>(
-        context: context,
-        isScrollControlled: true,
-        showDragHandle: true,
-        builder: (_) => _PlaceInputSheet(
-          places: places,
-          initialValue: current,
-          title: '$label 선택',
-          allowClear: true,
-        ),
-      );
-      if (mounted && picked != null) {
-        setState(() {
-          if (label == '출발지') {
-            _origin = picked;
-          } else if (label == '도착지') {
-            _destination = picked;
-          } else {
-            _query = picked;
-          }
-        });
-      }
-      return;
-    }
-    final options = label == '남은 자리'
-        ? ['제한 없음', '1자리 이상', '2자리 이상', '3자리']
-        : ['제한 없음', '오늘', '내일'];
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (_) => _FilterSheet(title: label, options: options),
-    );
-    if (!mounted || picked == null) return;
+
+  /// 출발지와 도착지 필터 맞바꾸기
+  void _swapFilterSpots() {
     setState(() {
-      if (label == '남은 자리') {
-        _seats = options.indexOf(picked);
-      } else {
-        final now = DateTime.now();
-        _day = picked == '제한 없음'
-            ? null
-            : DateTime(now.year, now.month, now.day + (picked == '내일' ? 1 : 0));
-      }
+      final temp = _filterDepartureSpot;
+      _filterDepartureSpot = _filterDestinationSpot;
+      _filterDestinationSpot = temp;
     });
+  }
+
+  void _openSpotFilterModal(bool isDeparture) {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return Container(
+          padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    isDeparture ? '출발지 필터' : '도착지 필터',
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      setState(() {
+                        if (isDeparture) {
+                          _filterDepartureSpot = null;
+                        } else {
+                          _filterDestinationSpot = null;
+                        }
+                      });
+                      Navigator.pop(ctx);
+                    },
+                    child: const Text('초기화'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: ListView.separated(
+                  itemCount: _spots.length,
+                  separatorBuilder: (context, index) => const Divider(height: 1),
+                  itemBuilder: (context, index) {
+                    final spot = _spots[index];
+
+                    final isAlreadySelectedAsOpposite = isDeparture
+                        ? (_filterDestinationSpot != null && _filterDestinationSpot!.id == spot.id)
+                        : (_filterDepartureSpot != null && _filterDepartureSpot!.id == spot.id);
+
+                    return ListTile(
+                      enabled: !isAlreadySelectedAsOpposite,
+                      title: Text(
+                        spot.name,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: isAlreadySelectedAsOpposite
+                              ? Colors.grey.shade400
+                              : Colors.black87,
+                        ),
+                      ),
+                      subtitle: Text(
+                        isAlreadySelectedAsOpposite
+                            ? (isDeparture
+                            ? '도착지로 설정되어 있어 선택할 수 없습니다'
+                            : '출발지로 설정되어 있어 선택할 수 없습니다')
+                            : spot.category,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isAlreadySelectedAsOpposite
+                              ? Colors.red.shade300
+                              : Colors.grey.shade600,
+                        ),
+                      ),
+                      trailing: isAlreadySelectedAsOpposite
+                          ? const Icon(Icons.block, size: 18, color: Colors.grey)
+                          : null,
+                      onTap: isAlreadySelectedAsOpposite
+                          ? null
+                          : () {
+                        setState(() {
+                          if (isDeparture) {
+                            _filterDepartureSpot = spot;
+                          } else {
+                            _filterDestinationSpot = spot;
+                          }
+                        });
+                        Navigator.pop(ctx);
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  void _openDateFilterModal() {
+    final now = DateTime.now();
+    final dates = List.generate(7, (i) => DateTime(now.year, now.month, now.day + i));
+
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return Container(
+          padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    '날짜 선택 (오늘 ~ 7일)',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      setState(() {
+                        _filterSelectedDate = null;
+                      });
+                      Navigator.pop(ctx);
+                    },
+                    child: const Text('전체 보기'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: ListView.separated(
+                  itemCount: dates.length,
+                  separatorBuilder: (context, index) => const Divider(height: 1),
+                  itemBuilder: (context, index) {
+                    final d = dates[index];
+                    final dateLabel = index == 0
+                        ? '오늘 (${DateFormat('M/d(E)', 'ko').format(d)})'
+                        : index == 1
+                        ? '내일 (${DateFormat('M/d(E)', 'ko').format(d)})'
+                        : DateFormat('M월 d일 (E)', 'ko').format(d);
+
+                    final isSelected = _filterSelectedDate != null &&
+                        _filterSelectedDate!.year == d.year &&
+                        _filterSelectedDate!.month == d.month &&
+                        _filterSelectedDate!.day == d.day;
+
+                    return ListTile(
+                      title: Text(
+                        dateLabel,
+                        style: TextStyle(
+                          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                          color: isSelected ? _primary : Colors.black87,
+                        ),
+                      ),
+                      trailing: isSelected ? const Icon(Icons.check, color: _primary) : null,
+                      onTap: () {
+                        setState(() {
+                          _filterSelectedDate = d;
+                          _filterOnlyToday = false;
+                        });
+                        Navigator.pop(ctx);
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildFilterChip({
+    required String label,
+    required bool isSelected,
+    required VoidCallback onTap,
+    IconData? icon,
+    bool showChevron = false,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.only(right: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: isSelected ? const Color(0xFFEFF4FF) : Colors.white,
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(
+            color: isSelected ? _primary : const Color(0xFFE2E6EE),
+            width: isSelected ? 1.5 : 1.0,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.02),
+              blurRadius: 4,
+              offset: const Offset(0, 1),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(
+                icon,
+                size: 15,
+                color: isSelected ? _primary : Colors.grey.shade700,
+              ),
+              const SizedBox(width: 5),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                color: isSelected ? _primary : Colors.grey.shade800,
+              ),
+            ),
+            if (showChevron) ...[
+              const SizedBox(width: 2),
+              Icon(
+                Icons.keyboard_arrow_down,
+                size: 16,
+                color: isSelected ? _primary : Colors.grey.shade600,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final snapshot = widget.controller.snapshot;
-    final rows = (snapshot?.rides ?? <RideRecord>[]).where((ride) {
+    final now = DateTime.now();
+
+    var rows = (snapshot?.rides ?? <RideRecord>[]).where((ride) {
       if (!['recruiting', 'full'].contains(ride.status)) return false;
-      final date = ride.departureAt.toLocal();
-      return (_origin.isEmpty ||
-              ride.from.toLowerCase().contains(_origin.toLowerCase())) &&
-          (_destination.isEmpty ||
-              ride.to.toLowerCase().contains(_destination.toLowerCase())) &&
-          (_query.isEmpty ||
-              '${ride.from} ${ride.to} ${ride.condition}'
-                  .toLowerCase()
-                  .contains(_query.toLowerCase())) &&
-          (_day == null || DateTime(date.year, date.month, date.day) == _day) &&
-          (_time == null ||
-              date.hour * 60 + date.minute >=
-                  _time!.hour * 60 + _time!.minute) &&
-          (ride.capacity - ride.participants.length >= _seats) &&
-          (_nearbyIds == null || _nearbyIds!.contains(ride.id));
-    }).toList()..sort((a, b) => a.departureAt.compareTo(b.departureAt));
-    final child = rows.isEmpty && _filtered
-        ? _NoResultsPage(
-            onBack: _reset,
-            onKeywords: widget.onKeywords,
-            onCreate: widget.onCreate,
-          )
-        : _FeedFilters(
-            pick: _pick,
-            child: _HomePage(
-              rides: rows
-                  .map(
-                    (r) => _RideView(
-                      r,
-                      widget.controller,
-                      widget.controller.repository.userId,
-                    ),
-                  )
-                  .toList(),
-              sortOrder: _sort,
-              onSortChanged: (v) => setState(() => _sort = v),
-              onOpenRide: (v) => widget.onOpenRide(v.record),
-              onOpenNotifications: widget.onNotifications,
-            ),
-          );
+      return true;
+    }).toList();
+
+    if (_filterDepartureSpot != null) {
+      rows = rows.where((r) => r.from.toLowerCase().contains(_filterDepartureSpot!.name.toLowerCase())).toList();
+    }
+    if (_filterDestinationSpot != null) {
+      rows = rows.where((r) => r.to.toLowerCase().contains(_filterDestinationSpot!.name.toLowerCase())).toList();
+    }
+
+    if (_filterOnlyToday) {
+      rows = rows.where((r) {
+        final postDt = r.departureAt.toLocal();
+        final isSameDay = postDt.year == now.year &&
+            postDt.month == now.month &&
+            postDt.day == now.day;
+        return isSameDay && postDt.isAfter(now);
+      }).toList();
+    } else if (_filterSelectedDate != null) {
+      final sel = _filterSelectedDate!;
+      rows = rows.where((r) {
+        final postDt = r.departureAt.toLocal();
+        return postDt.year == sel.year &&
+            postDt.month == sel.month &&
+            postDt.day == sel.day;
+      }).toList();
+    } else {
+      rows = rows.where((r) => r.departureAt.toLocal().isAfter(now)).toList();
+    }
+
+    if (_filterOnlyImminent) {
+      rows = rows.where((r) {
+        final currentCount = r.participants.isEmpty ? 1 : r.participants.length;
+        final remaining = r.capacity - currentCount;
+        return remaining == 1;
+      }).toList();
+    }
+
+    rows.sort((a, b) => a.departureAt.compareTo(b.departureAt));
+
+    String dateChipLabel = '날짜';
+    if (_filterSelectedDate != null) {
+      dateChipLabel = DateFormat('M/d(E)', 'ko').format(_filterSelectedDate!);
+    }
+
+    final isFiltered = _filterOnlyToday ||
+        _filterOnlyImminent ||
+        _filterSelectedDate != null ||
+        _filterDepartureSpot != null ||
+        _filterDestinationSpot != null;
+
+    final canSwap = _filterDepartureSpot != null || _filterDestinationSpot != null;
+
     return _LiveFrame(
       controller: widget.controller,
-      title: '같이타',
+      title: '동행팟 찾기',
       rideQuery: true,
-      child: child,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 16, 8),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  '같이타',
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w900,
+                    color: _primary,
+                    letterSpacing: -0.5,
+                  ),
+                ),
+                IconButton(
+                  onPressed: widget.onNotifications,
+                  icon: const Icon(
+                    Icons.notifications_none_rounded,
+                    color: Colors.black87,
+                    size: 26,
+                  ),
+                  tooltip: '알림 보기',
+                ),
+              ],
+            ),
+          ),
+          Container(
+            color: const Color(0xFFF8F9FA),
+            padding: const EdgeInsets.only(left: 16, top: 12, bottom: 6),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _buildFilterChip(
+                    label: '오늘',
+                    icon: Icons.calendar_today_outlined,
+                    isSelected: _filterOnlyToday,
+                    onTap: () {
+                      setState(() {
+                        _filterOnlyToday = !_filterOnlyToday;
+                        if (_filterOnlyToday) {
+                          _filterSelectedDate = null;
+                        }
+                      });
+                    },
+                  ),
+                  _buildFilterChip(
+                    label: '마감임박',
+                    icon: Icons.local_fire_department_outlined,
+                    isSelected: _filterOnlyImminent,
+                    onTap: () {
+                      setState(() {
+                        _filterOnlyImminent = !_filterOnlyImminent;
+                      });
+                    },
+                  ),
+                  _buildFilterChip(
+                    label: dateChipLabel,
+                    icon: Icons.date_range_outlined,
+                    isSelected: _filterSelectedDate != null,
+                    showChevron: true,
+                    onTap: () {
+                      if (_filterSelectedDate != null) {
+                        setState(() {
+                          _filterSelectedDate = null;
+                        });
+                      } else {
+                        _openDateFilterModal();
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Container(
+            color: const Color(0xFFF8F9FA),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
+                      side: BorderSide(
+                        color: _filterDepartureSpot != null ? _primary : const Color(0xFFE2E6EE),
+                        width: _filterDepartureSpot != null ? 1.5 : 1.0,
+                      ),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      backgroundColor: _filterDepartureSpot != null ? const Color(0xFFEFF4FF) : Colors.white,
+                      elevation: 0,
+                    ),
+                    onPressed: () => _openSpotFilterModal(true),
+                    icon: Icon(
+                      Icons.location_on,
+                      size: 16,
+                      color: _filterDepartureSpot != null ? _primary : Colors.grey.shade600,
+                    ),
+                    label: Text(
+                      _filterDepartureSpot?.name ?? '출발지 전체',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: _filterDepartureSpot != null ? _primary : Colors.black87,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: canSwap ? _swapFilterSpots : null,
+                    child: Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.white,
+                        border: Border.all(
+                          color: canSwap
+                              ? _primary.withValues(alpha: 0.5)
+                              : const Color(0xFFE2E6EE),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.04),
+                            blurRadius: 4,
+                            offset: const Offset(0, 1),
+                          ),
+                        ],
+                      ),
+                      child: Icon(
+                        Icons.swap_horiz,
+                        size: 18,
+                        color: canSwap ? _primary : Colors.grey.shade400,
+                      ),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
+                      side: BorderSide(
+                        color: _filterDestinationSpot != null ? _primary : const Color(0xFFE2E6EE),
+                        width: _filterDestinationSpot != null ? 1.5 : 1.0,
+                      ),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      backgroundColor: _filterDestinationSpot != null ? const Color(0xFFEFF4FF) : Colors.white,
+                      elevation: 0,
+                    ),
+                    onPressed: () => _openSpotFilterModal(false),
+                    icon: Icon(
+                      Icons.flag,
+                      size: 16,
+                      color: _filterDestinationSpot != null ? _primary : Colors.grey.shade600,
+                    ),
+                    label: Text(
+                      _filterDestinationSpot?.name ?? '도착지 전체',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: _filterDestinationSpot != null ? _primary : Colors.black87,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: widget.controller.refresh,
+              child: rows.isEmpty && isFiltered
+                  ? _NoResultsPage(
+                onBack: _reset,
+                onKeywords: widget.onKeywords,
+                onCreate: widget.onCreate,
+              )
+                  : ListView.separated(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 80),
+                itemCount: rows.length,
+                separatorBuilder: (context, index) => const SizedBox(height: 12),
+                itemBuilder: (context, index) {
+                  final view = _RideView(
+                    rows[index],
+                    widget.controller,
+                    widget.controller.repository.userId,
+                  );
+                  return _RideCard(
+                    ride: view,
+                    onTap: () => widget.onOpenRide(view.record),
+                  );
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
 
-class _FilterSheet extends StatelessWidget {
-  const _FilterSheet({required this.title, required this.options});
-  final String title;
-  final List<String> options;
+// ============================================================================
+// [커스텀 복원] 개별 팟 카드 위젯
+// ============================================================================
+class _RideCard extends StatefulWidget {
+  const _RideCard({required this.ride, required this.onTap});
+  final _RideView ride;
+  final VoidCallback onTap;
+
   @override
-  Widget build(BuildContext context) => SafeArea(
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('$title 선택', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: options
-                .map(
-                  (label) => ChoiceChip(
-                    label: Text(label),
-                    selected: false,
-                    onSelected: (_) => Navigator.pop(context, label),
-                  ),
-                )
-                .toList(),
-          ),
-        ],
-      ),
-    ),
-  );
+  State<_RideCard> createState() => _RideCardState();
 }
 
-class _PlaceInputSheet extends StatefulWidget {
-  const _PlaceInputSheet({
-    required this.places,
-    required this.initialValue,
-    this.title = '장소 선택',
-    this.allowClear = false,
-  });
-  final List<String> places;
-  final String initialValue, title;
-  final bool allowClear;
-  @override
-  State<_PlaceInputSheet> createState() => _PlaceInputSheetState();
-}
+class _RideCardState extends State<_RideCard> {
+  int? _fullFare;
 
-class _PlaceInputSheetState extends State<_PlaceInputSheet> {
-  late final TextEditingController _text = TextEditingController(
-    text: widget.initialValue,
-  );
   @override
-  void dispose() {
-    _text.dispose();
-    super.dispose();
-  }
-
-  void _apply() {
-    final value = _text.text.trim();
-    if (value.isNotEmpty || widget.allowClear) Navigator.pop(context, value);
+  void initState() {
+    super.initState();
+    _fetchFare();
   }
 
   @override
-  Widget build(BuildContext context) => SafeArea(
-    child: Padding(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        12,
-        20,
-        28 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      child: SingleChildScrollView(
+  void didUpdateWidget(covariant _RideCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.ride.id != widget.ride.id) {
+      _fetchFare();
+    }
+  }
+
+  Future<void> _fetchFare() async {
+    try {
+      final fromSpot = await KakaoNaviService.findSpotByName(widget.ride.from);
+      final toSpot = await KakaoNaviService.findSpotByName(widget.ride.to);
+      if (fromSpot != null && toSpot != null) {
+        final info = await KakaoNaviService.getDirections(
+          startLat: fromSpot.latitude,
+          startLng: fromSpot.longitude,
+          endLat: toSpot.latitude,
+          endLng: toSpot.longitude,
+        );
+        if (mounted && info != null && info.taxiFare > 0 && widget.ride.capacity > 0) {
+          final perPerson = (info.taxiFare / widget.ride.capacity).round();
+          setState(() {
+            _fullFare = ((perPerson + 50) ~/ 100) * 100;
+          });
+        }
+      }
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ride = widget.ride;
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: widget.onTap,
+      child: Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.04),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        padding: const EdgeInsets.all(16),
         child: Column(
-          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(widget.title, style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _text,
-              autofocus: true,
-              textInputAction: TextInputAction.done,
-              onSubmitted: (_) => _apply(),
-              decoration: const InputDecoration(hintText: '장소 이름을 입력하세요'),
-            ),
-            const SizedBox(height: 12),
-            if (widget.places.isNotEmpty)
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: widget.places
-                    .map(
-                      (label) => ChoiceChip(
-                        label: Text(label),
-                        selected: false,
-                        onSelected: (_) => Navigator.pop(context, label),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF3F6FF),
+                        borderRadius: BorderRadius.circular(6),
                       ),
-                    )
-                    .toList(),
-              ),
+                      child: const Text(
+                        '택시',
+                        style: TextStyle(
+                          color: _primary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    if (ride.isAlmostFull) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFECEC),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: const Text(
+                          '마감임박',
+                          style: TextStyle(
+                            color: _warning,
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                Row(
+                  children: [
+                    const Icon(Icons.person, size: 16, color: Colors.grey),
+                    const SizedBox(width: 2),
+                    Text(
+                      '${ride.people}/${ride.capacity}명',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                        color: Colors.black87,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
             const SizedBox(height: 12),
             Row(
               children: [
-                if (widget.allowClear)
-                  TextButton(
-                    onPressed: () => Navigator.pop(context, ''),
-                    child: const Text('조건 지우기'),
+                Expanded(
+                  child: Text(
+                    '${ride.from}  ➔  ${ride.to}',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    overflow: TextOverflow.ellipsis,
                   ),
-                const Spacer(),
-                FilledButton(onPressed: _apply, child: const Text('적용')),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                const Icon(Icons.schedule, size: 14, color: Colors.grey),
+                const SizedBox(width: 4),
+                Text(
+                  ride.when,
+                  style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
+                ),
+              ],
+            ),
+            const Divider(height: 24),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  '방장 ${ride.host}',
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                ),
+                if (_fullFare != null && _fullFare! > 0)
+                  Row(
+                    children: [
+                      Text(
+                        '완전 모집 시 ',
+                        style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+                      ),
+                      Text(
+                        '약 ${NumberFormat('#,###').format(_fullFare!)}원',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                          color: _primary,
+                        ),
+                      ),
+                    ],
+                  )
+                else
+                  const Text(
+                    '완전 모집 시 계산 중…',
+                    style: TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
               ],
             ),
           ],
         ),
       ),
-    ),
-  );
-}
-
-class GachiTaTripsPage extends StatelessWidget {
-  const GachiTaTripsPage({
-    super.key,
-    required this.controller,
-    required this.userId,
-    required this.onOpenRide,
-    required this.onRatings,
-  });
-  final CompanionController controller;
-  final String userId;
-  final ValueChanged<RideRecord> onOpenRide;
-  final VoidCallback onRatings;
-  @override
-  Widget build(BuildContext context) {
-    final snapshot = controller.snapshot;
-    final rows = (snapshot?.rides ?? <RideRecord>[])
-        .where(
-          (r) =>
-              r.host.id == userId ||
-              r.participants.any((m) => m.user.id == userId),
-        )
-        .toList();
-    return _LiveFrame(
-      controller: controller,
-      title: '내 팟',
-      rideQuery: true,
-      child: _TripsPage(
-        rides: rows.map((r) => _RideView(r, controller, userId)).toList(),
-        onOpenChat: (v) => onOpenRide(v.record),
-        onOpenRating: onRatings,
-        ratingTasks: controller.featureReady(CompanionFeature.profile)
-            ? snapshot!.ratingTasks
-                  .where((t) => t.ride.ratingOpen(DateTime.now()))
-                  .toList()
-            : const [],
-      ),
     );
   }
 }
 
+// ============================================================================
+// [커스텀 복원] 동행팟 상세 화면
+// ============================================================================
 class GachiTaRideDetailPage extends StatelessWidget {
   const GachiTaRideDetailPage({
     super.key,
@@ -601,7 +1006,7 @@ class GachiTaRideDetailPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final view = _RideView(ride, controller, userId);
     final requested = ride.members.any(
-      (m) => m.user.id == userId && m.status == 'pending',
+          (m) => m.user.id == userId && m.status == 'pending',
     );
     return _RideDetailPage(
       ride: view,
@@ -618,6 +1023,522 @@ class GachiTaRideDetailPage extends StatelessWidget {
   }
 }
 
+class _RideDetailPage extends StatefulWidget {
+  const _RideDetailPage({
+    required this.ride,
+    required this.joinRequested,
+    required this.blockedUsers,
+    required this.onBack,
+    required this.onRequestJoin,
+    required this.onOpenChat,
+    this.onApplicants,
+    this.joinUnavailable = false,
+  });
+
+  final _RideView ride;
+  final bool joinRequested;
+  final Set<String> blockedUsers;
+  final VoidCallback onBack;
+  final VoidCallback? onRequestJoin;
+  final VoidCallback? onOpenChat;
+  final VoidCallback? onApplicants;
+  final bool joinUnavailable;
+
+  @override
+  State<_RideDetailPage> createState() => _RideDetailPageState();
+}
+
+class _RideDetailPageState extends State<_RideDetailPage> {
+  SpotItem? _fromSpot;
+  SpotItem? _toSpot;
+  RouteInfo? _routeInfo;
+  Uint8List? _mapBytes;
+  bool _isLoadingRoute = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchRouteAndMap();
+  }
+
+  @override
+  void didUpdateWidget(covariant _RideDetailPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.ride.id != widget.ride.id ||
+        oldWidget.ride.from != widget.ride.from ||
+        oldWidget.ride.to != widget.ride.to) {
+      _fetchRouteAndMap();
+    }
+  }
+
+  Future<void> _fetchRouteAndMap() async {
+    setState(() => _isLoadingRoute = true);
+    try {
+      final fromSpot = await KakaoNaviService.findSpotByName(widget.ride.from);
+      final toSpot = await KakaoNaviService.findSpotByName(widget.ride.to);
+      RouteInfo? route;
+      Uint8List? mapBytes;
+
+      if (fromSpot != null && toSpot != null) {
+        route = await KakaoNaviService.getDirections(
+          startLat: fromSpot.latitude,
+          startLng: fromSpot.longitude,
+          endLat: toSpot.latitude,
+          endLng: toSpot.longitude,
+        );
+
+        mapBytes = await KakaoNaviService.fetchStaticMapBytes(
+          startLat: fromSpot.latitude,
+          startLng: fromSpot.longitude,
+          endLat: toSpot.latitude,
+          endLng: toSpot.longitude,
+          distanceMeters: route?.distanceMeters ?? 3000,
+        );
+      }
+      if (mounted) {
+        setState(() {
+          _fromSpot = fromSpot;
+          _toSpot = toSpot;
+          _routeInfo = route;
+          _mapBytes = mapBytes;
+          _isLoadingRoute = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isLoadingRoute = false);
+    }
+  }
+
+  String _getRemainingTimeText(DateTime departureDatetime) {
+    final now = DateTime.now();
+    final diff = departureDatetime.difference(now);
+
+    if (diff.isNegative) {
+      return '이미 출발 시간이 지났습니다';
+    } else if (diff.inMinutes < 60) {
+      return '출발까지 ${diff.inMinutes}분 남음';
+    } else if (diff.inHours < 24) {
+      final hours = diff.inHours;
+      final mins = diff.inMinutes % 60;
+      return '출발까지 $hours시간 ${mins > 0 ? '$mins분 ' : ''}남음';
+    } else {
+      final days = diff.inDays;
+      final hours = diff.inHours % 24;
+      return '출발까지 $days일 ${hours > 0 ? '$hours시간 ' : ''}남음';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ride = widget.ride;
+    final isFull = ride.full;
+    final totalFare = _routeInfo?.taxiFare ?? 0;
+    final calculatedPerPersonFare = (ride.capacity > 0 && totalFare > 0)
+        ? (((totalFare / ride.capacity).round() + 50) ~/ 100) * 100
+        : 0;
+
+    final formattedTime = ride.when;
+    final memoText = ride.condition;
+
+    return Scaffold(
+      backgroundColor: Colors.white,
+      appBar: AppBar(
+        title: const Text(
+          '동행팟 상세',
+          style: TextStyle(
+            color: Colors.black87,
+            fontWeight: FontWeight.bold,
+            fontSize: 18,
+          ),
+        ),
+        backgroundColor: Colors.white,
+        elevation: 0.5,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back, color: Colors.black87),
+          onPressed: widget.onBack,
+        ),
+        actions: [
+          if (ride.isMine && widget.onOpenChat != null)
+            IconButton(
+              icon: const Icon(Icons.chat_bubble_outline, color: _primary),
+              tooltip: '팟 채팅',
+              onPressed: widget.onOpenChat,
+            ),
+        ],
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const CircleAvatar(
+                  radius: 24,
+                  backgroundColor: _primaryLight,
+                  child: Icon(Icons.person, color: _primary, size: 28),
+                ),
+                const SizedBox(width: 12),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    InkWell(
+                      onTap: () => showCompanionProfile(
+                        context,
+                        ride.controller,
+                        ride.record.host.id,
+                      ),
+                      child: Text(
+                        ride.host,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        const Icon(Icons.star, size: 16, color: Colors.amber),
+                        const SizedBox(width: 4),
+                        Text(
+                          ride.ratingLabel,
+                          style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                const Spacer(),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: _primaryLight,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Text(
+                    '택시 동행',
+                    style: TextStyle(
+                      color: _primary,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const Divider(height: 32),
+
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEFF4FF),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.timer_outlined, color: _primary, size: 20),
+                  const SizedBox(width: 8),
+                  Text(
+                    _getRemainingTimeText(ride.record.departureAt.toLocal()),
+                    style: const TextStyle(
+                      color: _primary,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            if (memoText.isNotEmpty) ...[
+              const Text(
+                '요청사항 / 메모',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.black87),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8F9FA),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.grey.shade200),
+                ),
+                child: Text(
+                  memoText,
+                  style: const TextStyle(fontSize: 14, height: 1.4, color: Colors.black87),
+                ),
+              ),
+              const SizedBox(height: 20),
+            ],
+
+            const Text(
+              '이동 경로',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.black87),
+            ),
+            const SizedBox(height: 12),
+
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                width: double.infinity,
+                height: 180,
+                color: const Color(0xFFF0F3F8),
+                child: _isLoadingRoute
+                    ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+                    : _mapBytes != null
+                    ? Image.memory(
+                  _mapBytes!,
+                  fit: BoxFit.cover,
+                )
+                    : const Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.map_outlined, color: Colors.grey, size: 36),
+                      SizedBox(height: 6),
+                      Text('지도를 불러올 수 없습니다', style: TextStyle(color: Colors.grey, fontSize: 13)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8F9FA),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.grey.shade200),
+              ),
+              child: _isLoadingRoute
+                  ? const Center(
+                child: SizedBox(
+                  height: 20,
+                  width: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              )
+                  : Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.straighten, size: 16, color: _primary),
+                      const SizedBox(width: 6),
+                      Text(
+                        '이동거리: ${_routeInfo?.distanceKmString ?? "정보 없음"}',
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                  Container(width: 1, height: 16, color: Colors.grey.shade300),
+                  Row(
+                    children: [
+                      const Icon(Icons.directions_car, size: 16, color: _primary),
+                      const SizedBox(width: 6),
+                      Text(
+                        '소요시간: ${_routeInfo?.durationMinutesString ?? "정보 없음"}',
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8F9FA),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.radio_button_checked, color: _primary, size: 18),
+                      const SizedBox(width: 10),
+                      Text(
+                        ride.from,
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                    ],
+                  ),
+                  Container(
+                    margin: const EdgeInsets.only(left: 8),
+                    height: 20,
+                    alignment: Alignment.centerLeft,
+                    child: Container(width: 2, color: Colors.grey.shade300),
+                  ),
+                  Row(
+                    children: [
+                      const Icon(Icons.flag, color: Colors.amber, size: 18),
+                      const SizedBox(width: 10),
+                      Text(
+                        ride.to,
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+
+            Row(
+              children: [
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8F9FA),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.access_time, size: 16, color: Colors.grey.shade600),
+                            const SizedBox(width: 4),
+                            Text('출발 일시', style: TextStyle(color: Colors.grey.shade600, fontSize: 12)),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(formattedTime, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8F9FA),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.people_outline, size: 16, color: Colors.grey.shade600),
+                            const SizedBox(width: 4),
+                            Text('모집 현황', style: TextStyle(color: Colors.grey.shade600, fontSize: 12)),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text('${ride.people} / ${ride.capacity}명', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: _primaryLight,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFD6E2FF)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.payments_outlined, color: _primary, size: 20),
+                      SizedBox(width: 8),
+                      Text(
+                        '현재 인원 기준 요금 분담 안내',
+                        style: TextStyle(color: _primary, fontWeight: FontWeight.bold, fontSize: 15),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('1인당 예상 금액', style: TextStyle(color: Colors.black87, fontSize: 14)),
+                      Text(
+                        calculatedPerPersonFare > 0
+                            ? '약 ${NumberFormat('#,###').format(calculatedPerPersonFare)}원'
+                            : '탑승 후 정산',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: _primary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    '참고용 금액이며, 실제 결제는 각자 진행합니다',
+                    style: TextStyle(color: Colors.grey, fontSize: 11),
+                  ),
+                ],
+              ),
+            ),
+            if (widget.onApplicants != null) ...[
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                onPressed: widget.onApplicants,
+                icon: const Icon(Icons.people_outline),
+                label: const Text('참여 신청자 확인'),
+              ),
+            ],
+            const SizedBox(height: 20),
+          ],
+        ),
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          child: SizedBox(
+            height: 52,
+            child: widget.joinRequested
+                ? const OutlinedButton(
+              onPressed: null,
+              child: Text('승인 기다리는 중'),
+            )
+                : (ride.isMine || isFull)
+                ? OutlinedButton(
+              onPressed: null,
+              child: Text(ride.isMine ? '내가 개설한 팟' : '모집 완료된 팟입니다'),
+            )
+                : ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _primary,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                elevation: 0,
+              ),
+              onPressed: widget.onRequestJoin,
+              child: const Text(
+                '동행 참여하기',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// [통합] 동행팟 만들기 화면
+// ============================================================================
 class GachiTaCreateRidePage extends StatelessWidget {
   const GachiTaCreateRidePage({
     super.key,
@@ -631,1003 +1552,6 @@ class GachiTaCreateRidePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       _CreateRidePage(onBack: onBack, onSubmit: onSubmit, places: places);
-}
-
-class GachiTaMyPage extends StatelessWidget {
-  const GachiTaMyPage({
-    super.key,
-    required this.controller,
-    required this.onKeywords,
-    required this.onBlocks,
-    required this.onSettings,
-    required this.onRatings,
-    required this.onLogout,
-    this.onAccount,
-  });
-  final CompanionController controller;
-  final VoidCallback onKeywords, onBlocks, onSettings, onRatings;
-  final VoidCallback? onAccount;
-  final Future<void> Function() onLogout;
-  @override
-  Widget build(BuildContext context) {
-    final s = controller.snapshot;
-    return _LiveFrame(
-      controller: controller,
-      title: 'MY',
-      child: _MyPage(
-        controller: controller,
-        onLogout: onLogout,
-        account: s?.account,
-        stats: controller.featureReady(CompanionFeature.profile)
-            ? s?.profile
-            : null,
-        keywords: controller.featureReady(CompanionFeature.keywords)
-            ? s!.keywords.map((k) => k.text).toList()
-            : null,
-        blockedCount: controller.featureReady(CompanionFeature.blocking)
-            ? s!.blockedUsers.length
-            : null,
-        onKeywords: onKeywords,
-        onBlockedUsers: onBlocks,
-        onNotificationSettings: onSettings,
-      ),
-    );
-  }
-}
-
-class GachiTaKeywordPage extends StatelessWidget {
-  const GachiTaKeywordPage({
-    super.key,
-    required this.controller,
-    required this.onBack,
-  });
-  final CompanionController controller;
-  final VoidCallback onBack;
-  @override
-  Widget build(BuildContext context) {
-    final keywords = controller.snapshot?.keywords ?? <Keyword>[];
-    return _LiveFrame(
-      controller: controller,
-      title: '키워드 알림',
-      onBack: onBack,
-      feature: CompanionFeature.keywords,
-      child: _KeywordPage(
-        keywords: keywords,
-        enabled: controller.snapshot?.keywordAlertsEnabled ?? false,
-        busy: controller.busy || controller.loading,
-        onBack: onBack,
-        onAdd: (text) => controller.perform(
-          () => controller.repository.addKeyword(text),
-          feature: CompanionFeature.keywords,
-        ),
-        onRemove: (id) => controller.perform(
-          () => controller.repository.removeKeyword(id),
-          feature: CompanionFeature.keywords,
-        ),
-        onKeywordToggle: (id, value) => controller.perform(
-          () => controller.repository.setKeywordEnabled(id, value),
-          feature: CompanionFeature.keywords,
-        ),
-        onToggle: (value) => controller.perform(
-          () => controller.repository.setKeywordAlerts(value),
-          feature: CompanionFeature.keywords,
-        ),
-      ),
-    );
-  }
-}
-
-class GachiTaBlocksPage extends StatelessWidget {
-  const GachiTaBlocksPage({
-    super.key,
-    required this.controller,
-    required this.onBack,
-  });
-  final CompanionController controller;
-  final VoidCallback onBack;
-  @override
-  Widget build(BuildContext context) => _LiveFrame(
-    controller: controller,
-    title: '차단한 사용자',
-    onBack: onBack,
-    feature: CompanionFeature.blocking,
-    child: _BlockedUsersPage(
-      blockedUsers: controller.snapshot?.blockedUsers ?? <UserSummary>[],
-      onBack: onBack,
-      onUnblock: controller.busy || controller.loading
-          ? null
-          : (user) => controller.perform(
-              () => controller.repository.unblock(user.id),
-              feature: CompanionFeature.blocking,
-            ),
-    ),
-  );
-}
-
-class GachiTaNoticesPage extends StatelessWidget {
-  const GachiTaNoticesPage({
-    super.key,
-    required this.controller,
-    required this.onOpenRide,
-    required this.onRatings,
-  });
-  final CompanionController controller;
-  final Future<void> Function(String) onOpenRide;
-  final VoidCallback onRatings;
-  @override
-  Widget build(BuildContext context) {
-    final s = controller.snapshot;
-    final notices = <_NoticeView>[
-      if (controller.featureReady(CompanionFeature.profile))
-        for (final task in s!.ratingTasks.where(
-          (t) => t.pending.isNotEmpty && t.ride.ratingOpen(DateTime.now()),
-        ))
-          _NoticeView(
-            title: '함께 탄 사람을 평가해 주세요',
-            message:
-                '${rideDateLabel(task.ride.departureAt)} · ${task.ride.from} → ${task.ride.to}',
-            isRating: true,
-          ),
-      for (final notice in s?.notices ?? <AppNotice>[])
-        _NoticeView(
-          title: notice.title,
-          message: notice.body,
-          onOpen: controller.busy || controller.loading
-              ? null
-              : () async {
-                  final success = await controller.perform(
-                    () => controller.repository.markNoticeRead(notice.id),
-                    feature: CompanionFeature.keywords,
-                  );
-                  if (success) await onOpenRide(notice.rideId);
-                },
-        ),
-    ];
-    return _LiveFrame(
-      controller: controller,
-      title: '알림',
-      feature: CompanionFeature.keywords,
-      child: _NotificationsPage(notices: notices, onOpenRating: onRatings),
-    );
-  }
-}
-
-class GachiTaSettingsPage extends StatelessWidget {
-  const GachiTaSettingsPage({
-    super.key,
-    required this.controller,
-    required this.onBack,
-    required this.enablePush,
-  });
-  final CompanionController controller;
-  final VoidCallback onBack;
-  final Future<void> Function() enablePush;
-  @override
-  Widget build(BuildContext context) => _LiveFrame(
-    controller: controller,
-    title: '알림 설정',
-    onBack: onBack,
-    feature: CompanionFeature.keywords,
-    child: _NotificationSettingsPage(
-      chatEnabled: null,
-      keywordEnabled: controller.snapshot?.keywordAlertsEnabled ?? false,
-      onBack: onBack,
-      onChatChanged: null,
-      busy: controller.busy || controller.loading,
-      onKeywordChanged: (v) => controller.perform(
-        () => controller.repository.setKeywordAlerts(v),
-        feature: CompanionFeature.keywords,
-      ),
-      enablePush: () async {
-        await controller.perform(
-          enablePush,
-          allowUserInteraction: true,
-          feature: CompanionFeature.keywords,
-        );
-      },
-    ),
-  );
-}
-
-class GachiTaRatingPage extends StatefulWidget {
-  const GachiTaRatingPage({
-    super.key,
-    required this.controller,
-    required this.onBack,
-  });
-  final CompanionController controller;
-  final VoidCallback onBack;
-  @override
-  State<GachiTaRatingPage> createState() => _GachiTaRatingPageState();
-}
-
-class _GachiTaRatingPageState extends State<GachiTaRatingPage> {
-  String? _rideId;
-  final Map<String, Map<String, double>> _scores = {};
-  final Map<String, Set<String>> _blocks = {}, _confirmed = {};
-  late final Timer _timer;
-  @override
-  void initState() {
-    super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer.cancel();
-    super.dispose();
-  }
-
-  Future<void> _submit(RatingTask task, List<UserSummary> users) async {
-    final c = widget.controller;
-    if (!task.ride.ratingOpen(DateTime.now()) || c.busy || c.loading) return;
-    final scores = _scores[task.ride.id] ?? {};
-    if (users.isEmpty || users.any((u) => !scores.containsKey(u.id))) return;
-    final inputs = users
-        .map(
-          (u) => RatingInput(
-            targetId: u.id,
-            halfUnits: (scores[u.id]! * 2).round(),
-            block:
-                c.featureReady(CompanionFeature.blocking) &&
-                (_blocks[task.ride.id]?.contains(u.id) ?? false),
-          ),
-        )
-        .toList();
-    final success = await c.perform(
-      () => c.repository.submitRatings(task.ride.id, inputs),
-    );
-    if (!mounted || !success) return;
-    setState(() {
-      _confirmed
-          .putIfAbsent(task.ride.id, () => {})
-          .addAll(users.map((u) => u.id));
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('평가를 보냈어요. 프로필 수치는 하루 1회 갱신돼요.')),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = widget.controller,
-        tasks = c.snapshot?.ratingTasks ?? <RatingTask>[];
-    final task =
-        tasks.where((t) => t.ride.id == _rideId).firstOrNull ??
-        tasks.firstOrNull;
-    if (task == null) {
-      return _LiveFrame(
-        controller: c,
-        title: '함께 탄 사람 평가',
-        onBack: widget.onBack,
-        feature: CompanionFeature.profile,
-        child: Column(
-          children: [
-            _PageHeader(title: '함께 탄 사람 평가', onBack: widget.onBack),
-            const Expanded(child: _EmptyPage(message: '평가할 운행이 없어요.')),
-          ],
-        ),
-      );
-    }
-    final scores = _scores.putIfAbsent(task.ride.id, () => {});
-    final blocks = _blocks.putIfAbsent(task.ride.id, () => {});
-    final users = task.pending
-        .where((u) => !(_confirmed[task.ride.id]?.contains(u.id) ?? false))
-        .toList();
-    final enabled =
-        !c.busy && !c.loading && task.ride.ratingOpen(DateTime.now());
-    final deadline = task.ride.ratingDeadline;
-    return _LiveFrame(
-      controller: c,
-      title: '함께 탄 사람 평가',
-      onBack: widget.onBack,
-      feature: CompanionFeature.profile,
-      child: _RatingPage(
-        users: users,
-        scores: scores,
-        blockedUsers: {...blocks, ...?c.snapshot?.blockedIds},
-        submitted: task.targets.isNotEmpty && users.isEmpty,
-        heading: '${rideDateLabel(task.ride.departureAt)} 함께 탄 사람들을 평가해 주세요',
-        deadlineText: !task.ride.ratingOpen(DateTime.now())
-            ? '평가 기간이 종료됐어요.'
-            : deadline == null
-            ? '평가 기한 정보 없음'
-            : '평가 기한 ${rideDateLabel(deadline)} · 0.5점 단위로 선택할 수 있어요',
-        selector: tasks.length < 2
-            ? null
-            : DropdownButton<String>(
-                isExpanded: true,
-                value: task.ride.id,
-                items: tasks
-                    .map(
-                      (t) => DropdownMenuItem(
-                        value: t.ride.id,
-                        child: Text(
-                          '${rideDateLabel(t.ride.departureAt)} · ${t.ride.from} → ${t.ride.to}',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    )
-                    .toList(),
-                onChanged: c.busy ? null : (id) => setState(() => _rideId = id),
-              ),
-        onBack: widget.onBack,
-        onScoreChanged: enabled
-            ? (id, score) => setState(() => scores[id] = score)
-            : null,
-        onBlockChanged: enabled && c.featureReady(CompanionFeature.blocking)
-            ? (id, value) => setState(() {
-                if (value) {
-                  blocks.add(id);
-                } else {
-                  blocks.remove(id);
-                }
-              })
-            : null,
-        alreadyBlocked: c.snapshot?.blockedIds ?? {},
-        onSubmit: enabled ? () => _submit(task, users) : null,
-      ),
-    );
-  }
-}
-
-class GachiTaChatShell extends StatelessWidget {
-  const GachiTaChatShell({
-    super.key,
-    required this.controller,
-    required this.ride,
-    required this.userId,
-    required this.onBack,
-    required this.onRatings,
-    this.onBoarding,
-    this.onArrival,
-    this.busy = false,
-  });
-  final CompanionController controller;
-  final RideRecord ride;
-  final String userId;
-  final VoidCallback onBack, onRatings;
-  final VoidCallback? onBoarding, onArrival;
-  final bool busy;
-  @override
-  Widget build(BuildContext context) {
-    final own = ride.participants.where((m) => m.user.id == userId).firstOrNull;
-    final departed = own?.boardedAt != null, arrived = ride.endedAt != null;
-    final boardingAllowed =
-        own != null &&
-        !own.noShow &&
-        ['recruiting', 'full'].contains(ride.status);
-    return _ChatPage(
-      ride: _RideView(ride, controller, userId),
-      departed: departed,
-      arrived: arrived,
-      onBack: onBack,
-      onDepart: busy || !boardingAllowed ? null : onBoarding,
-      onArrive: busy || !departed ? null : onArrival,
-      onRate: onRatings,
-    );
-  }
-}
-
-class _HomePage extends StatelessWidget {
-  const _HomePage({
-    required this.rides,
-    required this.sortOrder,
-    required this.onSortChanged,
-    required this.onOpenRide,
-    required this.onOpenNotifications,
-  });
-
-  final List<_RideView> rides;
-  final String sortOrder;
-  final ValueChanged<String> onSortChanged;
-  final ValueChanged<_RideView> onOpenRide;
-  final VoidCallback onOpenNotifications;
-
-  @override
-  Widget build(BuildContext context) {
-    final openRides = rides.where((ride) => !ride.full).toList();
-    final closedRides = rides.where((ride) => ride.full).toList();
-    return CustomScrollView(
-      slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
-          sliver: SliverToBoxAdapter(
-            child: Row(
-              children: [
-                const Text(
-                  '같이타',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: _primary,
-                  ),
-                ),
-                const Spacer(),
-                IconButton(
-                  onPressed: onOpenNotifications,
-                  icon: const Icon(
-                    Icons.notifications_none_rounded,
-                    color: _ink,
-                  ),
-                  tooltip: '알림 보기',
-                ),
-              ],
-            ),
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: SizedBox(
-            height: 48,
-            child: ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              scrollDirection: Axis.horizontal,
-              children: [
-                _FilterChip(label: '오늘', icon: Icons.calendar_today_outlined),
-                _FilterChip(label: '시간', icon: Icons.schedule_outlined),
-                _FilterChip(label: '출발지', icon: Icons.trip_origin),
-                _FilterChip(label: '도착지', icon: Icons.place_outlined),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: ActionChip(
-                    tooltip: '장소 검색',
-                    onPressed: () =>
-                        _FeedFilters.of(context).pick(context, '검색'),
-                    avatar: const Icon(Icons.search, size: 16, color: _muted),
-                    label: const Text('검색'),
-                    backgroundColor: Colors.white,
-                    side: const BorderSide(color: _line),
-                    shape: const StadiumBorder(),
-                    labelStyle: const TextStyle(color: _ink, fontSize: 13),
-                  ),
-                ),
-                _FilterChip(label: '반경', icon: Icons.radar_outlined),
-                _FilterChip(label: '남은 자리', icon: Icons.people_outline),
-              ],
-            ),
-          ),
-        ),
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-          sliver: SliverToBoxAdapter(
-            child: Row(
-              children: [
-                Text(
-                  '함께 갈 팟 ${rides.length}',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: _ink,
-                  ),
-                ),
-                const Spacer(),
-                _SortToggle(value: sortOrder, onChanged: onSortChanged),
-              ],
-            ),
-          ),
-        ),
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          sliver: SliverList.separated(
-            itemCount: openRides.length + closedRides.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 10),
-            itemBuilder: (context, index) {
-              final ride = index < openRides.length
-                  ? openRides[index]
-                  : closedRides[index - openRides.length];
-              return _RideCard(ride: ride, onTap: () => onOpenRide(ride));
-            },
-          ),
-        ),
-        if (rides.isEmpty)
-          const SliverToBoxAdapter(
-            child: SizedBox(
-              height: 180,
-              child: _EmptyPage(message: '아직 등록된 팟이 없어요.'),
-            ),
-          ),
-        const SliverToBoxAdapter(child: SizedBox(height: 72)),
-      ],
-    );
-  }
-}
-
-class _FilterChip extends StatelessWidget {
-  const _FilterChip({required this.label, required this.icon});
-  final String label;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 4),
-    child: ActionChip(
-      onPressed: () => _FeedFilters.of(context).pick(context, label),
-      avatar: Icon(icon, size: 16, color: _muted),
-      label: Text(label),
-      backgroundColor: Colors.white,
-      side: const BorderSide(color: _line),
-      shape: const StadiumBorder(),
-      labelStyle: const TextStyle(color: _ink, fontSize: 13),
-    ),
-  );
-}
-
-class _SortToggle extends StatelessWidget {
-  const _SortToggle({required this.value, required this.onChanged});
-  final String value;
-  final ValueChanged<String> onChanged;
-
-  @override
-  Widget build(BuildContext context) => PopupMenuButton<String>(
-    initialValue: value,
-    onSelected: onChanged,
-    itemBuilder: (_) => const [
-      PopupMenuItem(value: '출발 임박순', child: Text('출발 임박순')),
-      PopupMenuItem(value: '가까운순', enabled: false, child: Text('가까운순')),
-    ],
-    child: Row(
-      children: [
-        Text(value, style: const TextStyle(fontSize: 12, color: _muted)),
-        const Icon(Icons.keyboard_arrow_down, size: 18, color: _muted),
-      ],
-    ),
-  );
-}
-
-class _RideCard extends StatelessWidget {
-  const _RideCard({required this.ride, required this.onTap});
-  final _RideView ride;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final muted = ride.full;
-    return Opacity(
-      opacity: muted ? 0.58 : 1,
-      child: Card(
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(16),
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      ride.when,
-                      style: const TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.w800,
-                        color: _ink,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(
-                          ride.until,
-                          style: const TextStyle(fontSize: 11, color: _muted),
-                        ),
-                      ),
-                    ),
-                    if (ride.full || ride.inProgress)
-                      _StatusPill(
-                        label: ride.record.status == 'completed'
-                            ? '이동 완료'
-                            : ride.inProgress
-                            ? '이동 중'
-                            : ride.record.status == 'cancelled'
-                            ? '취소됨'
-                            : '모집 완료',
-                        color: _muted,
-                        background: _line,
-                      )
-                    else if (ride.capacity - ride.people == 1)
-                      const _StatusPill(
-                        label: '마감 임박',
-                        color: _warning,
-                        background: Color(0xFFFFF4E5),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '${ride.from}  →  ${ride.to}',
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: _ink,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      '${ride.people}/${ride.capacity}명',
-                      style: const TextStyle(
-                        fontSize: 13,
-                        color: _primary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    const CircleAvatar(
-                      radius: 12,
-                      backgroundColor: _primaryLight,
-                      child: Icon(Icons.person, size: 15, color: _primary),
-                    ),
-                    const SizedBox(width: 7),
-                    Text(
-                      ride.host,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: _ink,
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                    const Icon(Icons.star_rounded, size: 14, color: _taxi),
-                    Text(
-                      ride.ratingLabel,
-                      style: const TextStyle(fontSize: 12, color: _muted),
-                    ),
-                    if (ride.condition.isNotEmpty) ...[
-                      const SizedBox(width: 9),
-                      Expanded(
-                        child: Text(
-                          ride.condition,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12, color: _muted),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _StatusPill extends StatelessWidget {
-  const _StatusPill({
-    required this.label,
-    required this.color,
-    required this.background,
-  });
-  final String label;
-  final Color color;
-  final Color background;
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-    decoration: BoxDecoration(
-      color: background,
-      borderRadius: BorderRadius.circular(20),
-    ),
-    child: Text(
-      label,
-      style: TextStyle(fontSize: 11, color: color, fontWeight: FontWeight.w600),
-    ),
-  );
-}
-
-class _RideDetailPage extends StatelessWidget {
-  const _RideDetailPage({
-    required this.ride,
-    required this.joinRequested,
-    required this.blockedUsers,
-    required this.onBack,
-    required this.onRequestJoin,
-    required this.onOpenChat,
-    this.onApplicants,
-    this.joinUnavailable = false,
-  });
-  final _RideView ride;
-  final bool joinRequested;
-  final Set<String> blockedUsers;
-  final VoidCallback onBack;
-  final VoidCallback? onRequestJoin;
-  final VoidCallback? onOpenChat;
-  final VoidCallback? onApplicants;
-  final bool joinUnavailable;
-
-  @override
-  Widget build(BuildContext context) {
-    final blockedName = ride.participants
-        .where((user) => blockedUsers.contains(user.id))
-        .firstOrNull;
-    return Column(
-      children: [
-        _PageHeader(title: '팟 상세', onBack: onBack),
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-            children: [
-              Text(
-                ride.when,
-                style: const TextStyle(
-                  fontSize: 23,
-                  fontWeight: FontWeight.w800,
-                  color: _ink,
-                ),
-              ),
-              const SizedBox(height: 5),
-              Text(
-                ride.until,
-                style: const TextStyle(fontSize: 13, color: _muted),
-              ),
-              const SizedBox(height: 20),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(18),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _RouteLine(from: ride.from, to: ride.to),
-                      const Divider(height: 28),
-                      Row(
-                        children: [
-                          const _InfoValue(label: '카테고리', value: '정보 없음'),
-                          _InfoValue(
-                            label: '남은 자리',
-                            value: '${ride.people}/${ride.capacity}명',
-                          ),
-                          const _InfoValue(label: '1인 예상', value: '정보 없음'),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              if (ride.condition.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          '함께 타기 전에',
-                          style: TextStyle(fontSize: 12, color: _muted),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          ride.condition,
-                          style: const TextStyle(fontSize: 14, color: _ink),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 12),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        '방장',
-                        style: TextStyle(fontSize: 12, color: _muted),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          const CircleAvatar(
-                            backgroundColor: _primaryLight,
-                            child: Icon(Icons.person, color: _primary),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                InkWell(
-                                  onTap: () => showCompanionProfile(
-                                    context,
-                                    ride.controller,
-                                    ride.record.host.id,
-                                  ),
-                                  child: Text(
-                                    ride.host,
-                                    style: const TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                                Text(
-                                  ride.profileLabel,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: _muted,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        '현재 참여자 ${ride.participants.length}명',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 9),
-                      Wrap(
-                        spacing: 8,
-                        children: ride.participants
-                            .map(
-                              (user) => Chip(
-                                avatar: const CircleAvatar(
-                                  child: Icon(Icons.person, size: 14),
-                                ),
-                                label: Text(user.name),
-                                backgroundColor: blockedUsers.contains(user.id)
-                                    ? const Color(0xFFFFF4E5)
-                                    : _canvas,
-                                side: BorderSide.none,
-                              ),
-                            )
-                            .toList(),
-                      ),
-                      if (blockedName != null) ...[
-                        const SizedBox(height: 6),
-                        const Row(
-                          children: [
-                            Icon(Icons.info_outline, size: 17, color: _warning),
-                            SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                '참여자 중 내가 차단한 사용자가 있어요',
-                                style: TextStyle(fontSize: 12, color: _warning),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-              if (onApplicants != null) ...[
-                const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed: onApplicants,
-                  icon: const Icon(Icons.people_outline),
-                  label: const Text('참여 신청자 확인'),
-                ),
-              ],
-              if (joinUnavailable && !ride.isMine && !ride.full)
-                const Padding(
-                  padding: EdgeInsets.only(top: 12),
-                  child: Text(
-                    '참여 신청 기능이 연결되면 신청할 수 있어요.',
-                    style: TextStyle(fontSize: 12, color: _muted),
-                  ),
-                ),
-              const SizedBox(height: 88),
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
-          child: Row(
-            children: [
-              if (joinRequested)
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: null,
-                    child: const Text('승인 기다리는 중'),
-                  ),
-                )
-              else if (ride.full ||
-                  ride.isMine ||
-                  !['recruiting'].contains(ride.record.status))
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: null,
-                    child: Text(ride.isMine ? '참여 중인 팟' : '모집이 끝났어요'),
-                  ),
-                )
-              else
-                Expanded(
-                  child: FilledButton(
-                    onPressed: onRequestJoin,
-                    child: const Text('참여 신청하기'),
-                  ),
-                ),
-              const SizedBox(width: 8),
-              IconButton.filledTonal(
-                onPressed: onOpenChat,
-                icon: const Icon(Icons.chat_bubble_outline),
-                tooltip: '팟 채팅',
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _RouteLine extends StatelessWidget {
-  const _RouteLine({required this.from, required this.to});
-  final String from;
-  final String to;
-  @override
-  Widget build(BuildContext context) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Column(
-        children: [
-          const Icon(Icons.radio_button_checked, size: 17, color: _primary),
-          Container(width: 1.5, height: 22, color: _line),
-          const Icon(Icons.location_on, size: 17, color: _taxi),
-        ],
-      ),
-      const SizedBox(width: 12),
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            from,
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 20),
-          Text(
-            to,
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-          ),
-        ],
-      ),
-    ],
-  );
-}
-
-class _InfoValue extends StatelessWidget {
-  const _InfoValue({required this.label, required this.value});
-  final String label;
-  final String value;
-  @override
-  Widget build(BuildContext context) => Expanded(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: const TextStyle(fontSize: 11, color: _muted)),
-        const SizedBox(height: 5),
-        Text(
-          value,
-          style: const TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
-            color: _ink,
-          ),
-        ),
-      ],
-    ),
-  );
 }
 
 class _CreateRidePage extends StatefulWidget {
@@ -1645,43 +1569,33 @@ class _CreateRidePage extends StatefulWidget {
 
 class _CreateRidePageState extends State<_CreateRidePage> {
   final TextEditingController _condition = TextEditingController();
-  String? _from;
-  String? _to;
-  DateTime? _day;
-  TimeOfDay? _time;
+
+  List<SpotItem> _spots = [];
+  SpotItem? _departureSpot;
+  SpotItem? _arrivalSpot;
+  bool _isLoadingSpots = true;
+
+  RouteInfo? _calculatedRoute;
+  bool _isCalculatingFare = false;
+
+  late List<DateTime> _dates;
+  late DateTime _selectedDate;
+
+  final List<String> _timeSlots = [];
+  String? _selectedTime;
+
+  int _maxCapacity = 4;
   bool _busy = false;
   String? _error;
-  String get _when {
-    final now = DateTime.now(), day = _day;
-    final today = DateTime(now.year, now.month, now.day);
-    final dayLabel = day == null
-        ? ''
-        : day == today
-        ? '오늘'
-        : day == today.add(const Duration(days: 1))
-        ? '내일'
-        : '${day.month}/${day.day}';
-    final timeLabel = _time == null
-        ? ''
-        : '${_time!.hour.toString().padLeft(2, '0')}:${_time!.minute.toString().padLeft(2, '0')}';
-    return '$dayLabel $timeLabel';
+
+  @override
+  void initState() {
+    super.initState();
+    _initDates();
+    _initTimeSlots();
+    _ensureValidTimeForSelectedDate();
+    _fetchSpots();
   }
-
-  bool get _valid =>
-      _from != null &&
-      _to != null &&
-      _from != _to &&
-      _day != null &&
-      _time != null;
-
-  int _people = 2;
-
-  List<String> get _dateOptions => List.generate(8, (index) {
-    if (index == 0) return '오늘';
-    if (index == 1) return '내일';
-    final date = DateTime.now().add(Duration(days: index));
-    return '${date.month}/${date.day}';
-  });
 
   @override
   void dispose() {
@@ -1689,53 +1603,230 @@ class _CreateRidePageState extends State<_CreateRidePage> {
     super.dispose();
   }
 
-  Future<void> _choosePlace(bool departure) async {
-    final value = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (_) => _PlaceInputSheet(
-        places: widget.places,
-        initialValue: (departure ? _from : _to) ?? '',
-      ),
-    );
-    if (mounted && value != null) {
-      setState(() => departure ? _from = value : _to = value);
+  void _initDates() {
+    final now = DateTime.now();
+    _dates = List.generate(7, (i) => DateTime(now.year, now.month, now.day + i));
+    _selectedDate = _dates.first;
+  }
+
+  void _initTimeSlots() {
+    for (int hour = 6; hour <= 23; hour++) {
+      for (int min = 0; min < 60; min += 15) {
+        final hStr = hour.toString().padLeft(2, '0');
+        final mStr = min.toString().padLeft(2, '0');
+        _timeSlots.add('$hStr:$mStr');
+      }
     }
   }
 
-  Future<void> _submit() async {
-    if (!_valid || _busy || widget.onSubmit == null) return;
-    final departure = DateTime(
-      _day!.year,
-      _day!.month,
-      _day!.day,
-      _time!.hour,
-      _time!.minute,
-    );
-    if (!departure.isAfter(DateTime.now())) {
-      setState(() => _error = '앞으로 출발할 날짜와 시간을 선택해 주세요.');
+  bool _isTimePassed(String timeSlot) {
+    final now = DateTime.now();
+    final isToday =
+        _selectedDate.year == now.year &&
+            _selectedDate.month == now.month &&
+            _selectedDate.day == now.day;
+
+    if (!isToday) return false;
+
+    final parts = timeSlot.split(':');
+    final hour = int.parse(parts[0]);
+    final min = int.parse(parts[1]);
+
+    final slotTime = DateTime(now.year, now.month, now.day, hour, min);
+    return slotTime.isBefore(now);
+  }
+
+  void _ensureValidTimeForSelectedDate() {
+    for (final slot in _timeSlots) {
+      if (!_isTimePassed(slot)) {
+        setState(() {
+          _selectedTime = slot;
+        });
+        return;
+      }
+    }
+    _selectedTime = null;
+  }
+
+  Future<void> _fetchSpots() async {
+    final loaded = await KakaoNaviService.fetchSpots();
+    if (mounted) {
+      setState(() {
+        _spots = loaded;
+        _isLoadingSpots = false;
+      });
+    }
+  }
+
+  Future<void> _calculateKakaoFare() async {
+    if (_departureSpot == null || _arrivalSpot == null) return;
+    if (_departureSpot!.id == _arrivalSpot!.id) {
+      setState(() => _calculatedRoute = null);
       return;
     }
+
+    setState(() => _isCalculatingFare = true);
+    try {
+      final route = await KakaoNaviService.getDirections(
+        startLat: _departureSpot!.latitude,
+        startLng: _departureSpot!.longitude,
+        endLat: _arrivalSpot!.latitude,
+        endLng: _arrivalSpot!.longitude,
+      );
+      if (mounted) {
+        setState(() {
+          _calculatedRoute = route;
+          _isCalculatingFare = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _isCalculatingFare = false);
+      }
+    }
+  }
+
+  void _swapSpots() {
+    setState(() {
+      final temp = _departureSpot;
+      _departureSpot = _arrivalSpot;
+      _arrivalSpot = temp;
+    });
+    _calculateKakaoFare();
+  }
+
+  void _selectSpotModal(bool isDeparture) {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return Container(
+          padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                isDeparture ? '출발지 선택' : '도착지 선택',
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Expanded(
+                child: ListView.separated(
+                  itemCount: _spots.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (context, index) {
+                    final spot = _spots[index];
+                    final isAlreadySelectedAsOpposite = isDeparture
+                        ? (_arrivalSpot != null && _arrivalSpot!.id == spot.id)
+                        : (_departureSpot != null &&
+                        _departureSpot!.id == spot.id);
+
+                    return ListTile(
+                      enabled: !isAlreadySelectedAsOpposite,
+                      title: Text(
+                        spot.name,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: isAlreadySelectedAsOpposite
+                              ? Colors.grey.shade400
+                              : Colors.black87,
+                        ),
+                      ),
+                      subtitle: Text(
+                        isAlreadySelectedAsOpposite
+                            ? (isDeparture ? '도착지로 선택됨' : '출발지로 선택됨')
+                            : spot.category,
+                        style: TextStyle(
+                          color: isAlreadySelectedAsOpposite
+                              ? Colors.red.shade300
+                              : Colors.grey.shade600,
+                        ),
+                      ),
+                      trailing: isAlreadySelectedAsOpposite
+                          ? const Icon(
+                        Icons.block,
+                        size: 18,
+                        color: Colors.grey,
+                      )
+                          : null,
+                      onTap: isAlreadySelectedAsOpposite
+                          ? null
+                          : () {
+                        setState(() {
+                          if (isDeparture) {
+                            _departureSpot = spot;
+                          } else {
+                            _arrivalSpot = spot;
+                          }
+                        });
+                        Navigator.pop(ctx);
+                        _calculateKakaoFare();
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _submit() async {
+    if (_departureSpot == null || _arrivalSpot == null) {
+      setState(() => _error = '출발지와 도착지를 모두 선택해 주세요.');
+      return;
+    }
+    if (_departureSpot!.id == _arrivalSpot!.id) {
+      setState(() => _error = '출발지와 도착지는 달라야 합니다.');
+      return;
+    }
+    if (_selectedTime == null) {
+      setState(() => _error = '출발 시간을 선택해 주세요.');
+      return;
+    }
+    if (_isTimePassed(_selectedTime!)) {
+      setState(() => _error = '이미 지난 출발 시간입니다. 다른 시간을 선택해 주세요.');
+      return;
+    }
+    if (_busy || widget.onSubmit == null) return;
+
+    final timeParts = _selectedTime!.split(':');
+    final departure = DateTime(
+      _selectedDate.year,
+      _selectedDate.month,
+      _selectedDate.day,
+      int.parse(timeParts[0]),
+      int.parse(timeParts[1]),
+    );
+
     setState(() {
       _busy = true;
       _error = null;
     });
+
     try {
       await widget.onSubmit!(
         RideDraft(
           category: RideCategory.taxi,
-          originName: _from!,
-          destinationName: _to!,
+          originName: _departureSpot!.name,
+          destinationName: _arrivalSpot!.name,
           departureAt: departure,
-          capacity: _people,
+          capacity: _maxCapacity,
           conditionText: _condition.text.trim(),
         ),
       );
     } catch (error) {
       if (mounted) {
         setState(
-          () => _error = error is FeatureFailure
+              () => _error = error is FeatureFailure
               ? error.message
               : '등록 결과를 확인하지 못했어요. 다시 등록하기 전에 팟 목록을 확인해 주세요.',
         );
@@ -1748,435 +1839,626 @@ class _CreateRidePageState extends State<_CreateRidePage> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      _PageHeader(title: '팟 만들기', onBack: widget.onBack),
-      Expanded(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-          children: [
-            const Text('함께 이동할 사람을 모아 보세요.', style: TextStyle(color: _muted)),
-            const SizedBox(height: 18),
-            _FieldLabel(title: '카테고리'),
-            Row(
-              children: [
-                Expanded(
-                  child: ChoiceChip(
-                    label: const Text('택시'),
-                    selected: true,
-                    onSelected: (_) {},
-                  ),
-                ),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: ChoiceChip(
-                    label: Text('카풀 · 준비 중'),
-                    selected: false,
-                    onSelected: null,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            _FieldLabel(title: '출발지'),
-            _PlaceButton(
-              value: _from ?? '출발 장소를 골라 주세요',
-              onTap: _busy ? null : () => _choosePlace(true),
-            ),
-            const SizedBox(height: 10),
-            _FieldLabel(title: '도착지'),
-            _PlaceButton(
-              value: _to ?? '도착 장소를 골라 주세요',
-              onTap: _busy ? null : () => _choosePlace(false),
-            ),
-            const SizedBox(height: 14),
-            _FieldLabel(title: '출발 날짜'),
-            Wrap(
-              spacing: 7,
-              children: _dateOptions
-                  .map(
-                    (value) => ChoiceChip(
-                      label: Text(value),
-                      selected: _day != null && _when.split(' ').first == value,
-                      // 이미 선택된 날짜를 다시 누르면 선택 취소
-                      onSelected: _busy
-                          ? null
-                          : (selected) => setState(() {
-                              if (!selected) {
-                                _day = null;
-                                _time = null;
-                                return;
-                              }
-                              final index = _dateOptions.indexOf(value),
-                                  now = DateTime.now();
-                              _day = DateTime(
-                                now.year,
-                                now.month,
-                                now.day + index,
-                              );
-                              // 새 날짜에서 고를 수 없는 시각이면 비운다 (예: 오늘로 바꿨는데 이미 지난 시각)
-                              if (_time != null &&
-                                  !_departureSlots(_day!).contains(_time)) {
-                                _time = null;
-                              }
-                            }),
-                    ),
-                  )
-                  .toList(),
-            ),
-            const SizedBox(height: 14),
-            _FieldLabel(title: '출발 시각 · 15분 단위'),
-            _DepartureTimePicker(
-              day: _day,
-              value: _time,
-              enabled: !_busy,
-              onChanged: (time) => setState(() => _time = time),
-            ),
-            const SizedBox(height: 14),
-            _FieldLabel(title: '모집 인원 · 나 포함'),
-            SegmentedButton<int>(
-              segments: const [
-                ButtonSegment(value: 2, label: Text('2명')),
-                ButtonSegment(value: 3, label: Text('3명')),
-                ButtonSegment(value: 4, label: Text('4명')),
-              ],
-              selected: {_people},
-              onSelectionChanged: _busy
-                  ? null
-                  : (values) => setState(() => _people = values.first),
-            ),
-            const SizedBox(height: 14),
-            _FieldLabel(title: '조건 · 선택'),
-            TextField(
-              controller: _condition,
-              enabled: !_busy,
-              maxLength: 100,
-              decoration: const InputDecoration(
-                hintText: '예: 캐리어 있어요',
-                filled: true,
-                fillColor: Colors.white,
-                border: OutlineInputBorder(
-                  borderSide: BorderSide(color: _line),
-                  borderRadius: BorderRadius.all(Radius.circular(12)),
-                ),
-              ),
-            ),
-            if (_error != null)
-              Text(_error!, style: const TextStyle(color: _danger)),
-            const SizedBox(height: 14),
-            FilledButton(
-              onPressed: _valid && !_busy && widget.onSubmit != null
-                  ? _submit
-                  : null,
-              child: Text(_busy ? '등록 중…' : '팟 올리기'),
-            ),
-            const SizedBox(height: 6),
-            if (widget.onSubmit == null)
-              const Text(
-                '실제 등록 기능이 연결되면 팟을 올릴 수 있어요.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 11, color: _muted),
-              ),
-          ],
-        ),
-      ),
-    ],
-  );
-}
-
-class _FieldLabel extends StatelessWidget {
-  const _FieldLabel({required this.title});
-  final String title;
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 8),
-    child: Text(
-      title,
-      style: const TextStyle(
-        fontSize: 14,
-        fontWeight: FontWeight.w700,
-        color: _ink,
-      ),
-    ),
-  );
-}
-
-class _PlaceButton extends StatelessWidget {
-  const _PlaceButton({required this.value, this.onTap});
-  final String value;
-  final VoidCallback? onTap;
-  @override
-  Widget build(BuildContext context) => OutlinedButton(
-    onPressed: onTap,
-    style: OutlinedButton.styleFrom(
-      alignment: Alignment.centerLeft,
-      minimumSize: const Size.fromHeight(50),
-      foregroundColor: _ink,
-      backgroundColor: Colors.white,
-    ),
-    child: Row(
-      children: [
-        Expanded(child: Text(value)),
-        const Icon(Icons.keyboard_arrow_down, color: _muted),
-      ],
-    ),
-  );
-}
-
-/// 선택한 날짜에 고를 수 있는 출발 시각 (15분 단위).
-/// 오늘이면 팟을 만드는 지금 시각 이후의 첫 15분부터, 다른 날이면 00:00 부터 23:45 까지.
-List<TimeOfDay> _departureSlots(DateTime day, [DateTime? now]) {
-  final current = now ?? DateTime.now();
-  final today = DateTime(current.year, current.month, current.day);
-  var startMinutes = 0;
-  if (DateTime(day.year, day.month, day.day) == today) {
-    // 지금보다 뒤인 가장 가까운 15분 (19:17 → 19:30, 19:30 → 19:45)
-    startMinutes = ((current.hour * 60 + current.minute) ~/ 15 + 1) * 15;
-  }
-  return [
-    for (var m = startMinutes; m < 24 * 60; m += 15)
-      TimeOfDay(hour: m ~/ 60, minute: m % 60),
-  ];
-}
-
-String _hhmm(TimeOfDay t) =>
-    '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
-
-/// 출발 시각 고르기: 시각을 누르면 휠이 올라와 위아래 드래그로 15분씩 이동 · 키보드 직접 입력.
-class _DepartureTimePicker extends StatefulWidget {
-  const _DepartureTimePicker({
-    required this.day,
-    required this.value,
-    required this.onChanged,
-    this.enabled = true,
-  });
-  final DateTime? day;
-  final TimeOfDay? value;
-  final ValueChanged<TimeOfDay?> onChanged;
-  final bool enabled;
-  @override
-  State<_DepartureTimePicker> createState() => _DepartureTimePickerState();
-}
-
-class _DepartureTimePickerState extends State<_DepartureTimePicker> {
-  final _input = TextEditingController();
-  String? _notice;
-  bool _noticeIsError = false;
-
-  @override
-  void dispose() {
-    _input.dispose();
-    super.dispose();
-  }
-
-  void _applyTyped(List<TimeOfDay> slots) {
-    final digits = _input.text.replaceAll(RegExp(r'[^0-9]'), '');
-    if (digits.length < 3 || digits.length > 4) {
-      setState(() {
-        _notice = '예) 19:30 또는 1930 처럼 입력해 주세요.';
-        _noticeIsError = true;
-      });
-      return;
-    }
-    final hour = int.parse(digits.substring(0, digits.length - 2));
-    final minute = int.parse(digits.substring(digits.length - 2));
-    if (hour > 23 || minute > 59) {
-      setState(() {
-        _notice = '없는 시각이에요. 00:00 ~ 23:45 사이로 입력해 주세요.';
-        _noticeIsError = true;
-      });
-      return;
-    }
-    // 15분 단위가 아니면 다음 15분으로 맞춘다 (19:37 → 19:45)
-    var total = hour * 60 + minute;
-    final rounded = total % 15 != 0;
-    total = ((total + 14) ~/ 15) * 15;
-    final picked = total >= 24 * 60
-        ? null
-        : TimeOfDay(hour: total ~/ 60, minute: total % 60);
-    if (picked == null || !slots.contains(picked)) {
-      setState(() {
-        _notice = slots.isEmpty
-            ? '이 날짜는 고를 수 있는 시각이 없어요.'
-            : '${_hhmm(slots.first)} ~ ${_hhmm(slots.last)} 사이로 입력해 주세요.';
-        _noticeIsError = true;
-      });
-      return;
-    }
-    widget.onChanged(picked);
-    FocusScope.of(context).unfocus();
-    setState(() {
-      _input.clear();
-      _notice = rounded ? '15분 단위로 맞춰서 ${_hhmm(picked)}(으)로 정했어요.' : null;
-      _noticeIsError = false;
-    });
-  }
-
-  /// 아래에서 휠을 올려 15분 단위로 고른다. 위아래로 드래그하면 한 칸에 15분씩 바뀐다.
-  Future<void> _openWheel(List<TimeOfDay> slots) async {
-    FocusScope.of(context).unfocus();
-    final current = widget.value == null ? -1 : slots.indexOf(widget.value!);
-    var selected = current < 0 ? 0 : current;
-    final result = await showModalBottomSheet<_WheelResult>(
-      context: context,
-      showDragHandle: true,
-      backgroundColor: Colors.white,
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                '출발 시각',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: _ink),
-              ),
-              const SizedBox(height: 4),
-              const Text(
-                '위아래로 드래그하면 15분씩 바뀌어요.',
-                style: TextStyle(fontSize: 13, color: _muted),
-              ),
-              SizedBox(
-                height: 220,
-                child: CupertinoPicker(
-                  itemExtent: 44,
-                  scrollController: FixedExtentScrollController(initialItem: selected),
-                  onSelectedItemChanged: (i) => selected = i,
-                  children: [
-                    for (final slot in slots)
-                      Center(
-                        child: Text(
-                          _hhmm(slot),
-                          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: _ink),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.pop(sheetContext, const _WheelResult.clear()),
-                      style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                      child: const Text('선택 취소'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: () => Navigator.pop(sheetContext, _WheelResult(slots[selected])),
-                      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                      child: const Text('확인'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (!mounted || result == null) return;
-    setState(() => _notice = null);
-    widget.onChanged(result.time);
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final day = widget.day;
-    if (day == null) {
-      return const Text('출발 날짜를 먼저 골라 주세요.', style: TextStyle(color: _muted));
-    }
-    final slots = _departureSlots(day);
-    if (slots.isEmpty) {
-      return const Text(
-        '오늘은 더 고를 수 있는 시각이 없어요. 내일 이후 날짜를 골라 주세요.',
-        style: TextStyle(color: _muted),
+    if (_isLoadingSpots) {
+      return Column(
+        children: [
+          _PageHeader(title: '동행팟 만들기', onBack: widget.onBack),
+          const Expanded(child: Center(child: CircularProgressIndicator())),
+        ],
       );
     }
-    final value = widget.value;
+
+    final totalFare = _calculatedRoute?.taxiFare ?? 0;
+    final farePerPerson = (totalFare > 0 && _maxCapacity > 0)
+        ? (((totalFare / _maxCapacity).round() + 50) ~/ 100) * 100
+        : 0;
+
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            // 누르면 휠이 올라와서 위아래 드래그로 15분씩 고른다
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: widget.enabled ? () => _openWheel(slots) : null,
-                icon: const Icon(Icons.schedule),
-                label: Text(
-                  value == null ? '시각 고르기' : _hhmm(value),
+        _PageHeader(title: '동행팟 만들기', onBack: widget.onBack),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '카테고리',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          side: const BorderSide(
+                            color: _primary,
+                            width: 1.5,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          backgroundColor: _primaryLight,
+                        ),
+                        onPressed: () {},
+                        icon: const Icon(
+                          Icons.local_taxi,
+                          color: _primary,
+                        ),
+                        label: const Text(
+                          '택시 ✓',
+                          style: TextStyle(
+                            color: _primary,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade100,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.people_outline,
+                              color: Colors.grey.shade400,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '카풀 준비 중',
+                              style: TextStyle(
+                                color: Colors.grey.shade400,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 28),
+
+                const Text(
+                  '어디서 출발하나요?',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    border: Border.all(color: Colors.grey.shade200),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Stack(
+                    alignment: Alignment.centerRight,
+                    children: [
+                      Column(
+                        children: [
+                          ListTile(
+                            leading: const Icon(
+                              Icons.radio_button_checked,
+                              color: _primary,
+                            ),
+                            title: Text(
+                              _departureSpot?.name ?? '출발지\n장소를 선택해 주세요',
+                              style: TextStyle(
+                                fontSize: 15,
+                                color: _departureSpot != null
+                                    ? Colors.black87
+                                    : Colors.grey.shade500,
+                                fontWeight: _departureSpot != null
+                                    ? FontWeight.bold
+                                    : FontWeight.normal,
+                              ),
+                            ),
+                            trailing: const Icon(
+                              Icons.chevron_right,
+                              color: Colors.grey,
+                            ),
+                            onTap: _busy ? null : () => _selectSpotModal(true),
+                          ),
+                          Divider(
+                            height: 1,
+                            indent: 56,
+                            endIndent: 50,
+                            color: Colors.grey.shade200,
+                          ),
+                          ListTile(
+                            leading: const Icon(
+                              Icons.radio_button_checked,
+                              color: Colors.amber,
+                            ),
+                            title: Text(
+                              _arrivalSpot?.name ?? '도착지\n장소를 선택해 주세요',
+                              style: TextStyle(
+                                fontSize: 15,
+                                color: _arrivalSpot != null
+                                    ? Colors.black87
+                                    : Colors.grey.shade500,
+                                fontWeight: _arrivalSpot != null
+                                    ? FontWeight.bold
+                                    : FontWeight.normal,
+                              ),
+                            ),
+                            trailing: const Icon(
+                              Icons.chevron_right,
+                              color: Colors.grey,
+                            ),
+                            onTap: _busy ? null : () => _selectSpotModal(false),
+                          ),
+                        ],
+                      ),
+                      Positioned(
+                        right: 16,
+                        child: InkWell(
+                          onTap: _busy ? null : _swapSpots,
+                          child: Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: Colors.white,
+                              border: Border.all(color: Colors.grey.shade300),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.05),
+                                  blurRadius: 4,
+                                ),
+                              ],
+                            ),
+                            child: const Icon(
+                              Icons.swap_vert,
+                              size: 20,
+                              color: Colors.grey,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 28),
+
+                const Text(
+                  '언제 출발하나요?',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 72,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: _dates.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (context, index) {
+                      final d = _dates[index];
+                      final isSelected =
+                          d.day == _selectedDate.day &&
+                              d.month == _selectedDate.month;
+                      final dayLabel = index == 0
+                          ? '오늘'
+                          : (index == 1
+                          ? '내일'
+                          : DateFormat('E', 'ko').format(d));
+
+                      return GestureDetector(
+                        onTap: _busy
+                            ? null
+                            : () {
+                          setState(() {
+                            _selectedDate = d;
+                          });
+                          _ensureValidTimeForSelectedDate();
+                        },
+                        child: Container(
+                          width: 54,
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? _primaryLight
+                                : Colors.white,
+                            border: Border.all(
+                              color: isSelected
+                                  ? _primary
+                                  : Colors.grey.shade200,
+                              width: isSelected ? 1.5 : 1,
+                            ),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                dayLabel,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: isSelected
+                                      ? _primary
+                                      : Colors.grey.shade600,
+                                  fontWeight: isSelected
+                                      ? FontWeight.bold
+                                      : FontWeight.normal,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${d.day}',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                  color: isSelected
+                                      ? _primary
+                                      : Colors.black87,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 20),
+
+                Text(
+                  '출발 시각',
                   style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    color: value == null ? _muted : _primary,
+                    fontSize: 13,
+                    color: Colors.grey.shade700,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(50),
-                  backgroundColor: Colors.white,
-                  side: BorderSide(color: value == null ? _line : _primary),
+                const SizedBox(height: 12),
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 4,
+                    childAspectRatio: 2.2,
+                    crossAxisSpacing: 8,
+                    mainAxisSpacing: 8,
+                  ),
+                  itemCount: _timeSlots.length,
+                  itemBuilder: (context, index) {
+                    final time = _timeSlots[index];
+                    final isSelected = _selectedTime == time;
+                    final isPassed = _isTimePassed(time);
+
+                    return GestureDetector(
+                      onTap: (isPassed || _busy)
+                          ? null
+                          : () => setState(() => _selectedTime = time),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: isPassed
+                              ? Colors.grey.shade200
+                              : (isSelected
+                              ? _primary
+                              : Colors.grey.shade50),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: isPassed
+                                ? Colors.grey.shade300
+                                : (isSelected
+                                ? _primary
+                                : Colors.transparent),
+                          ),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          time,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: isPassed
+                                ? Colors.grey.shade400
+                                : (isSelected
+                                ? Colors.white
+                                : Colors.grey.shade700),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
                 ),
-              ),
+                const SizedBox(height: 28),
+
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: _primaryLight,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFD6E2FF)),
+                  ),
+                  child: (_departureSpot == null || _arrivalSpot == null)
+                      ? Row(
+                    children: [
+                      const Icon(
+                        Icons.info_outline,
+                        size: 18,
+                        color: _primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '출발지와 도착지를 선택하면 예상 요금이 표시됩니다.',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Colors.grey.shade700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                      : _isCalculatingFare
+                      ? const Center(
+                    child: SizedBox(
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  )
+                      : Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.local_taxi,
+                                size: 16,
+                                color: _primary,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                '카카오 예상 택시비 약 ${NumberFormat('#,###').format(totalFare)}원',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.black87,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '거리: ${_calculatedRoute?.distanceKmString ?? "-"} · 시간: ${_calculatedRoute?.durationMinutesString ?? "-"}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Colors.grey.shade600,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            '완전 모집($_maxCapacity명) 시',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Colors.grey.shade600,
+                            ),
+                          ),
+                          Text(
+                            farePerPerson > 0
+                                ? '약 ${NumberFormat('#,###').format(farePerPerson)}원'
+                                : '정산 대기',
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                              color: _primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 28),
+
+                const Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '몇 명이 함께 타나요?',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.black87,
+                      ),
+                    ),
+                    SizedBox(height: 6),
+                    Text(
+                      '나를 포함한 전체 인원이에요',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: Color(0xFF9098A9),
+                        fontWeight: FontWeight.w400,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [2, 3, 4].map((capacity) {
+                    final isSelected = _maxCapacity == capacity;
+                    return Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4.0),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: _busy
+                              ? null
+                              : () {
+                            setState(() {
+                              _maxCapacity = capacity;
+                            });
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 16),
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? _primaryLight
+                                  : Colors.white,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: isSelected
+                                    ? _primary
+                                    : const Color(0xFFE2E6EE),
+                                width: isSelected ? 1.5 : 1,
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              '$capacity명',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: isSelected
+                                    ? FontWeight.bold
+                                    : FontWeight.w600,
+                                color: isSelected
+                                    ? _primary
+                                    : const Color(0xFF4A5568),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 28),
+
+                const Text(
+                  '추가 요청사항',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _condition,
+                  enabled: !_busy,
+                  maxLines: 3,
+                  decoration: InputDecoration(
+                    hintText: '예: 9시 21분에 대원 기숙사 앞에서 만나요!',
+                    hintStyle: TextStyle(
+                      color: Colors.grey.shade400,
+                      fontSize: 14,
+                    ),
+                    filled: true,
+                    fillColor: Colors.grey.shade50,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(color: Colors.grey.shade300),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(color: Colors.grey.shade200),
+                    ),
+                  ),
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 12),
+                  Text(_error!, style: const TextStyle(color: _danger)),
+                ],
+                const SizedBox(height: 32),
+
+                SizedBox(
+                  width: double.infinity,
+                  height: 52,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _primary,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      elevation: 0,
+                    ),
+                    onPressed: _busy || widget.onSubmit == null
+                        ? null
+                        : _submit,
+                    child: _busy
+                        ? const SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2.5,
+                      ),
+                    )
+                        : const Text(
+                      '팟 만들기',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 30),
+              ],
             ),
-            const SizedBox(width: 10),
-            // 키보드로 직접 입력
-            Expanded(
-              child: TextField(
-                controller: _input,
-                enabled: widget.enabled,
-                keyboardType: TextInputType.datetime,
-                textInputAction: TextInputAction.done,
-                maxLength: 5,
-                decoration: InputDecoration(
-                  counterText: '',
-                  isDense: true,
-                  hintText: '직접 입력 예) 19:30',
-                  filled: true,
-                  fillColor: Colors.white,
-                  border: const OutlineInputBorder(
-                    borderSide: BorderSide(color: _line),
-                    borderRadius: BorderRadius.all(Radius.circular(12)),
-                  ),
-                  suffixIcon: IconButton(
-                    icon: const Icon(Icons.check),
-                    onPressed: widget.enabled ? () => _applyTyped(slots) : null,
-                  ),
-                ),
-                onSubmitted: (_) => _applyTyped(slots),
-              ),
-            ),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: Text(
-            '${_hhmm(slots.first)} ~ ${_hhmm(slots.last)} 사이에서 고를 수 있어요.',
-            style: const TextStyle(fontSize: 12, color: _muted),
           ),
         ),
-        if (_notice != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(
-              _notice!,
-              style: TextStyle(fontSize: 12, color: _noticeIsError ? _danger : _muted),
-            ),
-          ),
       ],
     );
   }
 }
 
-/// 시각 휠 결과: 고른 시각 또는 선택 취소(null).
-class _WheelResult {
-  const _WheelResult(this.time);
-  const _WheelResult.clear() : time = null;
-  final TimeOfDay? time;
+// ============================================================================
+// [기타 화면들] 내 팟, 팟 채팅, 평가, MY, 키워드, 차단, 설정 화면 복원
+// ============================================================================
+class GachiTaTripsPage extends StatelessWidget {
+  const GachiTaTripsPage({
+    super.key,
+    required this.controller,
+    required this.userId,
+    required this.onOpenRide,
+    required this.onRatings,
+  });
+  final CompanionController controller;
+  final String userId;
+  final ValueChanged<RideRecord> onOpenRide;
+  final VoidCallback onRatings;
+  @override
+  Widget build(BuildContext context) {
+    final snapshot = controller.snapshot;
+    final rows = (snapshot?.rides ?? <RideRecord>[])
+        .where(
+          (r) =>
+      r.host.id == userId ||
+          r.participants.any((m) => m.user.id == userId),
+    )
+        .toList();
+    return _LiveFrame(
+      controller: controller,
+      title: '내 팟',
+      rideQuery: true,
+      child: _TripsPage(
+        rides: rows.map((r) => _RideView(r, controller, userId)).toList(),
+        onOpenChat: (v) => onOpenRide(v.record),
+        onOpenRating: onRatings,
+        ratingTasks: controller.featureReady(CompanionFeature.profile)
+            ? snapshot!.ratingTasks
+            .where((t) => t.ride.ratingOpen(DateTime.now()))
+            .toList()
+            : const [],
+      ),
+    );
+  }
 }
 
 class _TripsPage extends StatelessWidget {
@@ -2236,6 +2518,44 @@ class _TripsPage extends StatelessWidget {
   );
 }
 
+class GachiTaChatShell extends StatelessWidget {
+  const GachiTaChatShell({
+    super.key,
+    required this.controller,
+    required this.ride,
+    required this.userId,
+    required this.onBack,
+    required this.onRatings,
+    this.onBoarding,
+    this.onArrival,
+    this.busy = false,
+  });
+  final CompanionController controller;
+  final RideRecord ride;
+  final String userId;
+  final VoidCallback onBack, onRatings;
+  final VoidCallback? onBoarding, onArrival;
+  final bool busy;
+  @override
+  Widget build(BuildContext context) {
+    final own = ride.participants.where((m) => m.user.id == userId).firstOrNull;
+    final departed = own?.boardedAt != null, arrived = ride.endedAt != null;
+    final boardingAllowed =
+        own != null &&
+            !own.noShow &&
+            ['recruiting', 'full'].contains(ride.status);
+    return _ChatPage(
+      ride: _RideView(ride, controller, userId),
+      departed: departed,
+      arrived: arrived,
+      onBack: onBack,
+      onDepart: busy || !boardingAllowed ? null : onBoarding,
+      onArrive: busy || !departed ? null : onArrival,
+      onRate: onRatings,
+    );
+  }
+}
+
 class _ChatPage extends StatelessWidget {
   const _ChatPage({
     required this.ride,
@@ -2270,7 +2590,7 @@ class _ChatPage extends StatelessWidget {
               ),
               const SizedBox(height: 5),
               Text(
-                '참여자 ${ride.people}명  ·  1인 예상 요금 정보 없음',
+                '참여자 ${ride.people}명  ·  정원 ${ride.capacity}명',
                 style: const TextStyle(fontSize: 12, color: _muted),
               ),
               const SizedBox(height: 10),
@@ -2337,7 +2657,7 @@ class _ChatPage extends StatelessWidget {
                       const SizedBox(height: 10),
                       FilledButton(
                         onPressed: arrived ? null : onArrive,
-                        child: Text(arrived ? '도착했어요' : '도착했어요'),
+                        child: const Text('도착했어요'),
                       ),
                       if (arrived)
                         TextButton.icon(
@@ -2373,15 +2693,159 @@ class _ChatPage extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            IconButton.filled(
+            const IconButton.filled(
               onPressed: null,
-              icon: const Icon(Icons.send_rounded),
+              icon: Icon(Icons.send_rounded),
             ),
           ],
         ),
       ),
     ],
   );
+}
+
+class GachiTaRatingPage extends StatefulWidget {
+  const GachiTaRatingPage({
+    super.key,
+    required this.controller,
+    required this.onBack,
+  });
+  final CompanionController controller;
+  final VoidCallback onBack;
+  @override
+  State<GachiTaRatingPage> createState() => _GachiTaRatingPageState();
+}
+
+class _GachiTaRatingPageState extends State<GachiTaRatingPage> {
+  String? _rideId;
+  final Map<String, Map<String, double>> _scores = {};
+  final Map<String, Set<String>> _blocks = {}, _confirmed = {};
+  late final Timer _timer;
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  Future<void> _submit(RatingTask task, List<UserSummary> users) async {
+    final c = widget.controller;
+    if (!task.ride.ratingOpen(DateTime.now()) || c.busy || c.loading) return;
+    final scores = _scores[task.ride.id] ?? {};
+    if (users.isEmpty || users.any((u) => !scores.containsKey(u.id))) return;
+    final inputs = users
+        .map(
+          (u) => RatingInput(
+        targetId: u.id,
+        halfUnits: (scores[u.id]! * 2).round(),
+        block:
+        c.featureReady(CompanionFeature.blocking) &&
+            (_blocks[task.ride.id]?.contains(u.id) ?? false),
+      ),
+    )
+        .toList();
+    final success = await c.perform(
+          () => c.repository.submitRatings(task.ride.id, inputs),
+    );
+    if (!mounted || !success) return;
+    setState(() {
+      _confirmed
+          .putIfAbsent(task.ride.id, () => {})
+          .addAll(users.map((u) => u.id));
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('평가를 보냈어요. 프로필 수치는 하루 1회 갱신돼요.')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller,
+        tasks = c.snapshot?.ratingTasks ?? <RatingTask>[];
+    final task =
+        tasks.where((t) => t.ride.id == _rideId).firstOrNull ??
+            tasks.firstOrNull;
+    if (task == null) {
+      return _LiveFrame(
+        controller: c,
+        title: '함께 탄 사람 평가',
+        onBack: widget.onBack,
+        feature: CompanionFeature.profile,
+        child: Column(
+          children: [
+            _PageHeader(title: '함께 탄 사람 평가', onBack: widget.onBack),
+            const Expanded(child: _EmptyPage(message: '평가할 운행이 없어요.')),
+          ],
+        ),
+      );
+    }
+    final scores = _scores.putIfAbsent(task.ride.id, () => {});
+    final blocks = _blocks.putIfAbsent(task.ride.id, () => {});
+    final users = task.pending
+        .where((u) => !(_confirmed[task.ride.id]?.contains(u.id) ?? false))
+        .toList();
+    final enabled =
+        !c.busy && !c.loading && task.ride.ratingOpen(DateTime.now());
+    final deadline = task.ride.ratingDeadline;
+    return _LiveFrame(
+      controller: c,
+      title: '함께 탄 사람 평가',
+      onBack: widget.onBack,
+      feature: CompanionFeature.profile,
+      child: _RatingPage(
+        users: users,
+        scores: scores,
+        blockedUsers: {...blocks, ...?c.snapshot?.blockedIds},
+        submitted: task.targets.isNotEmpty && users.isEmpty,
+        heading: '${rideDateLabel(task.ride.departureAt)} 함께 탄 사람들을 평가해 주세요',
+        deadlineText: !task.ride.ratingOpen(DateTime.now())
+            ? '평가 기간이 종료됐어요.'
+            : deadline == null
+            ? '평가 기한 정보 없음'
+            : '평가 기한 ${rideDateLabel(deadline)} · 0.5점 단위로 선택할 수 있어요',
+        selector: tasks.length < 2
+            ? null
+            : DropdownButton<String>(
+          isExpanded: true,
+          value: task.ride.id,
+          items: tasks
+              .map(
+                (t) => DropdownMenuItem(
+              value: t.ride.id,
+              child: Text(
+                '${rideDateLabel(t.ride.departureAt)} · ${t.ride.from} → ${t.ride.to}',
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          )
+              .toList(),
+          onChanged: c.busy ? null : (id) => setState(() => _rideId = id),
+        ),
+        onBack: widget.onBack,
+        onScoreChanged: enabled
+            ? (id, score) => setState(() => scores[id] = score)
+            : null,
+        onBlockChanged: enabled && c.featureReady(CompanionFeature.blocking)
+            ? (id, value) => setState(() {
+          if (value) {
+            blocks.add(id);
+          } else {
+            blocks.remove(id);
+          }
+        })
+            : null,
+        alreadyBlocked: c.snapshot?.blockedIds ?? {},
+        onSubmit: enabled ? () => _submit(task, users) : null,
+      ),
+    );
+  }
 }
 
 class _RatingPage extends StatelessWidget {
@@ -2422,7 +2886,7 @@ class _RatingPage extends StatelessWidget {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
             children: [
-              ?selector,
+              if (selector != null) selector!,
               Text(
                 heading,
                 style: const TextStyle(
@@ -2454,8 +2918,8 @@ class _RatingPage extends StatelessWidget {
                         ? null
                         : (score) => onScoreChanged!(user.id, score),
                     onBlockChanged:
-                        onBlockChanged == null ||
-                            alreadyBlocked.contains(user.id)
+                    onBlockChanged == null ||
+                        alreadyBlocked.contains(user.id)
                         ? null
                         : (value) => onBlockChanged!(user.id, value),
                   ),
@@ -2566,9 +3030,9 @@ class _HalfStarPicker extends StatelessWidget {
         onTapDown: onChanged == null
             ? null
             : (details) {
-                final halfTap = details.localPosition.dx < 21;
-                onChanged!(index + (halfTap ? 0.5 : 1.0));
-              },
+          final halfTap = details.localPosition.dx < 21;
+          onChanged!(index + (halfTap ? 0.5 : 1.0));
+        },
         child: SizedBox(
           width: 42,
           height: 42,
@@ -2587,58 +3051,46 @@ class _HalfStarPicker extends StatelessWidget {
   );
 }
 
-class _NotificationsPage extends StatelessWidget {
-  const _NotificationsPage({required this.notices, required this.onOpenRating});
-  final List<_NoticeView> notices;
-  final VoidCallback onOpenRating;
+class GachiTaMyPage extends StatelessWidget {
+  const GachiTaMyPage({
+    super.key,
+    required this.controller,
+    required this.onKeywords,
+    required this.onBlocks,
+    required this.onSettings,
+    required this.onRatings,
+    required this.onLogout,
+    this.onAccount,
+  });
+  final CompanionController controller;
+  final VoidCallback onKeywords, onBlocks, onSettings, onRatings;
+  final VoidCallback? onAccount;
+  final Future<void> Function() onLogout;
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      const _PageHeader(title: '알림'),
-      Expanded(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (notices.isEmpty)
-              const SizedBox(
-                height: 180,
-                child: _EmptyPage(message: '아직 도착한 알림이 없어요.'),
-              ),
-            for (final notice in notices)
-              Card(
-                margin: const EdgeInsets.only(bottom: 9),
-                child: ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor: notice.isRating
-                        ? const Color(0xFFFFF4E5)
-                        : _primaryLight,
-                    child: Icon(
-                      notice.isRating
-                          ? Icons.star_rounded
-                          : Icons.notifications_active_outlined,
-                      color: notice.isRating ? _taxi : _primary,
-                    ),
-                  ),
-                  title: Text(
-                    notice.title,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  subtitle: Text(
-                    notice.message,
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: notice.isRating ? onOpenRating : notice.onOpen,
-                ),
-              ),
-          ],
-        ),
+  Widget build(BuildContext context) {
+    final s = controller.snapshot;
+    return _LiveFrame(
+      controller: controller,
+      title: 'MY',
+      child: _MyPage(
+        controller: controller,
+        onLogout: onLogout,
+        account: s?.account,
+        stats: controller.featureReady(CompanionFeature.profile)
+            ? s?.profile
+            : null,
+        keywords: controller.featureReady(CompanionFeature.keywords)
+            ? s!.keywords.map((k) => k.text).toList()
+            : null,
+        blockedCount: controller.featureReady(CompanionFeature.blocking)
+            ? s!.blockedUsers.length
+            : null,
+        onKeywords: onKeywords,
+        onBlockedUsers: onBlocks,
+        onNotificationSettings: onSettings,
       ),
-    ],
-  );
+    );
+  }
 }
 
 class _MyPage extends StatelessWidget {
@@ -2675,10 +3127,10 @@ class _MyPage extends StatelessWidget {
                 onTap: account == null
                     ? null
                     : () => showCompanionProfile(
-                        context,
-                        controller,
-                        account!.id,
-                      ),
+                  context,
+                  controller,
+                  account!.id,
+                ),
                 child: Padding(
                   padding: const EdgeInsets.all(18),
                   child: Column(
@@ -2687,19 +3139,19 @@ class _MyPage extends StatelessWidget {
                         children: [
                           account == null
                               ? const CircleAvatar(
-                                  radius: 25,
-                                  backgroundColor: _primaryLight,
-                                  child: Icon(
-                                    Icons.person,
-                                    color: _primary,
-                                    size: 27,
-                                  ),
-                                )
+                            radius: 25,
+                            backgroundColor: _primaryLight,
+                            child: Icon(
+                              Icons.person,
+                              color: _primary,
+                              size: 27,
+                            ),
+                          )
                               : ProfileAvatar(
-                                  controller: controller,
-                                  user: account!,
-                                  radius: 25,
-                                ),
+                            controller: controller,
+                            user: account!,
+                            radius: 25,
+                          ),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Column(
@@ -2859,6 +3311,48 @@ class _MenuRow extends StatelessWidget {
   );
 }
 
+class GachiTaKeywordPage extends StatelessWidget {
+  const GachiTaKeywordPage({
+    super.key,
+    required this.controller,
+    required this.onBack,
+  });
+  final CompanionController controller;
+  final VoidCallback onBack;
+  @override
+  Widget build(BuildContext context) {
+    final keywords = controller.snapshot?.keywords ?? <Keyword>[];
+    return _LiveFrame(
+      controller: controller,
+      title: '키워드 알림',
+      onBack: onBack,
+      feature: CompanionFeature.keywords,
+      child: _KeywordPage(
+        keywords: keywords,
+        enabled: controller.snapshot?.keywordAlertsEnabled ?? false,
+        busy: controller.busy || controller.loading,
+        onBack: onBack,
+        onAdd: (text) => controller.perform(
+              () => controller.repository.addKeyword(text),
+          feature: CompanionFeature.keywords,
+        ),
+        onRemove: (id) => controller.perform(
+              () => controller.repository.removeKeyword(id),
+          feature: CompanionFeature.keywords,
+        ),
+        onKeywordToggle: (id, value) => controller.perform(
+              () => controller.repository.setKeywordEnabled(id, value),
+          feature: CompanionFeature.keywords,
+        ),
+        onToggle: (value) => controller.perform(
+              () => controller.repository.setKeywordAlerts(value),
+          feature: CompanionFeature.keywords,
+        ),
+      ),
+    );
+  }
+}
+
 class _KeywordPage extends StatefulWidget {
   const _KeywordPage({
     required this.keywords,
@@ -2981,36 +3475,36 @@ class _KeywordPageState extends State<_KeywordPage> {
                 children: widget.keywords
                     .map(
                       (keyword) => Card(
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: SwitchListTile(
-                                title: Text(keyword.text),
-                                subtitle: Text(
-                                  keyword.enabled ? '사용 중' : '사용 중지',
-                                ),
-                                value: keyword.enabled,
-                                activeThumbColor: _primary,
-                                onChanged: widget.busy
-                                    ? null
-                                    : (value) => widget.onKeywordToggle(
-                                        keyword.id,
-                                        value,
-                                      ),
-                              ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: SwitchListTile(
+                            title: Text(keyword.text),
+                            subtitle: Text(
+                              keyword.enabled ? '사용 중' : '사용 중지',
                             ),
-                            IconButton(
-                              tooltip: '키워드 삭제',
-                              color: _primary,
-                              onPressed: widget.busy
-                                  ? null
-                                  : () => widget.onRemove(keyword.id),
-                              icon: const Icon(Icons.close),
+                            value: keyword.enabled,
+                            activeThumbColor: _primary,
+                            onChanged: widget.busy
+                                ? null
+                                : (value) => widget.onKeywordToggle(
+                              keyword.id,
+                              value,
                             ),
-                          ],
+                          ),
                         ),
-                      ),
-                    )
+                        IconButton(
+                          tooltip: '키워드 삭제',
+                          color: _primary,
+                          onPressed: widget.busy
+                              ? null
+                              : () => widget.onRemove(keyword.id),
+                          icon: const Icon(Icons.close),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
                     .toList(),
               ),
             const SizedBox(height: 22),
@@ -3036,6 +3530,33 @@ class _KeywordPageState extends State<_KeywordPage> {
   );
 }
 
+class GachiTaBlocksPage extends StatelessWidget {
+  const GachiTaBlocksPage({
+    super.key,
+    required this.controller,
+    required this.onBack,
+  });
+  final CompanionController controller;
+  final VoidCallback onBack;
+  @override
+  Widget build(BuildContext context) => _LiveFrame(
+    controller: controller,
+    title: '차단한 사용자',
+    onBack: onBack,
+    feature: CompanionFeature.blocking,
+    child: _BlockedUsersPage(
+      blockedUsers: controller.snapshot?.blockedUsers ?? <UserSummary>[],
+      onBack: onBack,
+      onUnblock: controller.busy || controller.loading
+          ? null
+          : (user) => controller.perform(
+            () => controller.repository.unblock(user.id),
+        feature: CompanionFeature.blocking,
+      ),
+    ),
+  );
+}
+
 class _BlockedUsersPage extends StatelessWidget {
   const _BlockedUsersPage({
     required this.blockedUsers,
@@ -3053,33 +3574,172 @@ class _BlockedUsersPage extends StatelessWidget {
         child: blockedUsers.isEmpty
             ? const _EmptyPage(message: '차단한 사용자가 없어요.')
             : ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  const Text(
-                    '차단한 사실은 상대에게 알려지지 않아요.',
-                    style: TextStyle(fontSize: 12, color: _muted),
+          padding: const EdgeInsets.all(16),
+          children: [
+            const Text(
+              '차단한 사실은 상대에게 알려지지 않아요.',
+              style: TextStyle(fontSize: 12, color: _muted),
+            ),
+            const SizedBox(height: 10),
+            for (final name in blockedUsers)
+              Card(
+                child: ListTile(
+                  leading: const CircleAvatar(
+                    backgroundColor: _canvas,
+                    child: Icon(Icons.person_outline, color: _muted),
                   ),
-                  const SizedBox(height: 10),
-                  for (final name in blockedUsers)
-                    Card(
-                      child: ListTile(
-                        leading: const CircleAvatar(
-                          backgroundColor: _canvas,
-                          child: Icon(Icons.person_outline, color: _muted),
-                        ),
-                        title: Text(name.name),
-                        trailing: TextButton(
-                          onPressed: onUnblock == null
-                              ? null
-                              : () => onUnblock!(name),
-                          child: const Text('차단 해제'),
-                        ),
-                      ),
-                    ),
-                ],
+                  title: Text(name.name),
+                  trailing: TextButton(
+                    onPressed: onUnblock == null
+                        ? null
+                        : () => onUnblock!(name),
+                    child: const Text('차단 해제'),
+                  ),
+                ),
               ),
+          ],
+        ),
       ),
     ],
+  );
+}
+
+class GachiTaNoticesPage extends StatelessWidget {
+  const GachiTaNoticesPage({
+    super.key,
+    required this.controller,
+    required this.onOpenRide,
+    required this.onRatings,
+  });
+  final CompanionController controller;
+  final Future<void> Function(String) onOpenRide;
+  final VoidCallback onRatings;
+  @override
+  Widget build(BuildContext context) {
+    final s = controller.snapshot;
+    final notices = <_NoticeView>[
+      if (controller.featureReady(CompanionFeature.profile))
+        for (final task in s!.ratingTasks.where(
+              (t) => t.pending.isNotEmpty && t.ride.ratingOpen(DateTime.now()),
+        ))
+          _NoticeView(
+            title: '함께 탄 사람을 평가해 주세요',
+            message:
+            '${rideDateLabel(task.ride.departureAt)} · ${task.ride.from} → ${task.ride.to}',
+            isRating: true,
+          ),
+      for (final notice in s?.notices ?? <AppNotice>[])
+        _NoticeView(
+          title: notice.title,
+          message: notice.body,
+          onOpen: controller.busy || controller.loading
+              ? null
+              : () async {
+            final success = await controller.perform(
+                  () => controller.repository.markNoticeRead(notice.id),
+              feature: CompanionFeature.keywords,
+            );
+            if (success) await onOpenRide(notice.rideId);
+          },
+        ),
+    ];
+    return _LiveFrame(
+      controller: controller,
+      title: '알림',
+      feature: CompanionFeature.keywords,
+      child: _NotificationsPage(notices: notices, onOpenRating: onRatings),
+    );
+  }
+}
+
+class _NotificationsPage extends StatelessWidget {
+  const _NotificationsPage({required this.notices, required this.onOpenRating});
+  final List<_NoticeView> notices;
+  final VoidCallback onOpenRating;
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      const _PageHeader(title: '알림'),
+      Expanded(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            if (notices.isEmpty)
+              const SizedBox(
+                height: 180,
+                child: _EmptyPage(message: '아직 도착한 알림이 없어요.'),
+              ),
+            for (final notice in notices)
+              Card(
+                margin: const EdgeInsets.only(bottom: 9),
+                child: ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: notice.isRating
+                        ? const Color(0xFFFFF4E5)
+                        : _primaryLight,
+                    child: Icon(
+                      notice.isRating
+                          ? Icons.star_rounded
+                          : Icons.notifications_active_outlined,
+                      color: notice.isRating ? _taxi : _primary,
+                    ),
+                  ),
+                  title: Text(
+                    notice.title,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  subtitle: Text(
+                    notice.message,
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: notice.isRating ? onOpenRating : notice.onOpen,
+                ),
+              ),
+          ],
+        ),
+      ),
+    ],
+  );
+}
+
+class GachiTaSettingsPage extends StatelessWidget {
+  const GachiTaSettingsPage({
+    super.key,
+    required this.controller,
+    required this.onBack,
+    required this.enablePush,
+  });
+  final CompanionController controller;
+  final VoidCallback onBack;
+  final Future<void> Function() enablePush;
+  @override
+  Widget build(BuildContext context) => _LiveFrame(
+    controller: controller,
+    title: '알림 설정',
+    onBack: onBack,
+    feature: CompanionFeature.keywords,
+    child: _NotificationSettingsPage(
+      chatEnabled: null,
+      keywordEnabled: controller.snapshot?.keywordAlertsEnabled ?? false,
+      onBack: onBack,
+      onChatChanged: null,
+      busy: controller.busy || controller.loading,
+      onKeywordChanged: (v) => controller.perform(
+            () => controller.repository.setKeywordAlerts(v),
+        feature: CompanionFeature.keywords,
+      ),
+      enablePush: () async {
+        await controller.perform(
+          enablePush,
+          allowUserInteraction: true,
+          feature: CompanionFeature.keywords,
+        );
+      },
+    ),
   );
 }
 
@@ -3142,8 +3802,8 @@ class _NotificationSettingsPage extends StatelessWidget {
               onPressed: busy
                   ? null
                   : () {
-                      enablePush();
-                    },
+                enablePush();
+              },
               child: const Text('이 기기에서 푸시 알림 활성화'),
             ),
             const SizedBox(height: 12),
@@ -3256,46 +3916,20 @@ class _NoResultsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Column(
     children: [
-      _PageHeader(title: '팟 찾기', onBack: onBack),
-      Expanded(
-        child: Padding(
-          padding: const EdgeInsets.all(28),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.search_off_rounded, size: 48, color: _subtle),
-              const SizedBox(height: 14),
-              const Text(
-                '아직 조건에 맞는 팟이 없어요',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                '키워드 알림을 켜 두면 새 팟을 알려드려요.',
-                style: TextStyle(fontSize: 13, color: _muted),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 22),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: onKeywords,
-                  icon: const Icon(Icons.notifications_outlined),
-                  label: const Text('키워드 알림 받기'),
-                ),
-              ),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: onCreate,
-                  icon: const Icon(Icons.add),
-                  label: const Text('직접 팟 만들기'),
-                ),
-              ),
-            ],
-          ),
+      const SizedBox(height: 80),
+      const Center(
+        child: Text(
+          '조건에 맞는 동행팟이 없습니다.\n직접 팟을 만들어보세요!',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: Colors.grey, fontSize: 15, height: 1.5),
+        ),
+      ),
+      const SizedBox(height: 20),
+      Center(
+        child: TextButton.icon(
+          onPressed: onBack,
+          icon: const Icon(Icons.refresh),
+          label: const Text('필터 초기화'),
         ),
       ),
     ],

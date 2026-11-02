@@ -5,8 +5,14 @@ class AppConfig {
     'APP_DATA_MODE',
     defaultValue: 'supabase',
   );
-  static const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
-  static const supabaseKey = String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
+  static const supabaseUrl = String.fromEnvironment(
+    'SUPABASE_URL',
+    defaultValue: 'https://zvuqhfmjqbqcqseqmeht.supabase.co',
+  );
+  static const supabaseKey = String.fromEnvironment(
+    'SUPABASE_PUBLISHABLE_KEY',
+    defaultValue: 'sb_publishable_50KrstaGmNQEyVcvtcSGyg_JPRBUud_',
+  );
   static const firebaseApiKey = String.fromEnvironment('FIREBASE_API_KEY');
   static const firebaseAppId = String.fromEnvironment('FIREBASE_APP_ID');
   static const firebaseSenderId = String.fromEnvironment('FIREBASE_SENDER_ID');

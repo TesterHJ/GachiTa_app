@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'core/app_config.dart';
@@ -18,13 +19,14 @@ import 'features/ride_flow/ride_flow_feature.dart';
 import 'ui/gachita_theme.dart';
 import 'ui/ride_pages.dart';
 
-// Supabase 연결을 준비한 뒤, 로그인 상태에 맞는 화면으로 앱을 실행
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await initializeDateFormatting('ko', null);
+
   if (!AppConfig.isLive ||
       AppConfig.supabaseUrl.isEmpty ||
       AppConfig.supabaseKey.isEmpty) {
-    runApp(                                                                                 // 실행 설정이 유효하지 않거나 Supabase URL 또는 키가 비어 있으면, 연결 설정 안내 화면을 표시
+    runApp(
       const MaterialApp(
         home: Scaffold(
           body: Center(
@@ -55,7 +57,7 @@ Future<void> main() async {
       ),
     );
     runApp(
-      SessionGate(                                                                          // 로그인 상태 확인
+      SessionGate(
         authenticationBuilder: teamFeatures.authenticationBuilder,
         builder: (repository) =>
             GachiTaApp(repository: repository, teamFeatures: teamFeatures),
@@ -77,37 +79,35 @@ Widget _signupScreen(BuildContext context) => const SignupFlow();
 
 // 화면 종류 정의
 enum _Page {
-  home,       // 모집, 마감 팟 게시판
-  trips,      // 내가 방장이거나 승인 참여자인 팟 목록
-  notices,    // 키워드 알림과 동승자 평가 안내
-  my,         // 나의 페이지
-  detail,     // 팟 상세
-  rating,     // 동승자 평가
-  keywords,   // 키워드 등록,삭제,관리
-  blocks,     // 차단 목록
-  settings,   // 키워드 알림 및 기기 푸시 설정
-  applicants, // 팟 참여 신청자 목록
-  create,     // 팟 만들기
-  chat,       // 팟 대화방
-  account,    // 계정 관리
+  home,
+  trips,
+  notices,
+  my,
+  detail,
+  rating,
+  keywords,
+  blocks,
+  settings,
+  applicants,
+  create,
+  chat,
+  account,
 }
 
-// 외부에서 필요한 객체나 함수를 전달받습니다.
 class GachiTaApp extends StatefulWidget {
   const GachiTaApp({
     super.key,
-    required this.repository,                                                   // repository: 실제 데이터 조회와 저장 기능
-    this.onRequestJoin,                                                         // onRequestJoin: 참여 신청 처리 함수
-    this.teamFeatures = const TeamFeatureBindings(),                            // teamFeatures: 외부 기능 연결 객체
+    required this.repository,
+    this.onRequestJoin,
+    this.teamFeatures = const TeamFeatureBindings(),
   });
   final CompanionRepository repository;
   final Future<void> Function(String rideId)? onRequestJoin;
   final TeamFeatureBindings teamFeatures;
   @override
-  State<GachiTaApp> createState() => _GachiTaAppState();                        // 상태 객체(_GachiTaAppState의 인스턴스)를 생성
-}                                                                               // GachiTaApp: 외부에서 받은 설정과 객체 보관
-                                                                                // _GachiTaAppState: 현재 화면과 처리 상태 관리
-// 화면 이동, 참여 신청, 푸시 상태를 관리하는 앱의 상태 클래스
+  State<GachiTaApp> createState() => _GachiTaAppState();
+}
+
 class _GachiTaAppState extends State<GachiTaApp> {
   late final CompanionController _controller;
   late final PushService _push;
@@ -120,11 +120,9 @@ class _GachiTaAppState extends State<GachiTaApp> {
   bool _joining = false;
   bool _pushStarting = false;
   bool _teamBusy = false;
-  Future<void> Function(String rideId)? get _joinHandler =>                     // 참여 신청에 사용할 함수를 선택 (widget.onRequestJoin 우선)
+  Future<void> Function(String rideId)? get _joinHandler =>
       widget.onRequestJoin ?? widget.teamFeatures.onRequestJoin;
 
-  // 상태 객체 초기화
-  // 상태 객체 초기화 시 컨트롤러, 푸시 서비스를 연결 -> 초기 데이터 로딩 시작
   @override
   void initState() {
     super.initState();
@@ -138,8 +136,6 @@ class _GachiTaAppState extends State<GachiTaApp> {
     unawaited(_initialize());
   }
 
-  // 화면 구성을 위한 초기 데이터를 조회
-  // 프로필 선택 과정에서 앱이 종료되었다면, 선택한 사진을 다시 불러와 편집 창을 엽니다.
   Future<void> _initialize() async {
     await _controller.refresh();
     if (!mounted || !_controller.companionReady) return;
@@ -157,15 +153,13 @@ class _GachiTaAppState extends State<GachiTaApp> {
     }
   }
 
-  // 컨트롤러의 변경된 상태(데이터 변경)를 화면에 반영
   void _changed() {
     if (!mounted) return;
-    _push.moduleReady = _controller.featureReady(CompanionFeature.keywords);    // 키워드 기능의 준비 상태를 푸시 서비스에 전달
+    _push.moduleReady = _controller.featureReady(CompanionFeature.keywords);
     if (_push.moduleReady && !_pushStarting) unawaited(_startPush());
-    setState(() {});                                                            // 상태 변경을 알리고, 화면 재구성을 요청
+    setState(() {});
   }
 
-  // 푸시 서비스 시작
   Future<void> _startPush() async {
     _pushStarting = true;
     try {
@@ -177,12 +171,10 @@ class _GachiTaAppState extends State<GachiTaApp> {
     }
   }
 
-  // 화면 아래에 잠깐 나타나는 SnackBar를 표시
   void _message(String value) => _messenger.currentState
     ?..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(value)));
 
-  // 현재 페이지 저장 및 다음 페이지로 이동
   void _go(_Page page) {
     setState(() {
       _history.add(_page);
@@ -190,7 +182,6 @@ class _GachiTaAppState extends State<GachiTaApp> {
     });
   }
 
-  // go에서 저장한 이전 페이지로 이동 (기록이 없으면 home으로 이동)
   void _back() => setState(() {
     _page = _history.isEmpty ? _Page.home : _history.removeLast();
     final rootIndex = [
@@ -202,7 +193,6 @@ class _GachiTaAppState extends State<GachiTaApp> {
     if (rootIndex >= 0) _tab = rootIndex;
   });
 
-  // 하단 탭 선택 처리
   void _goTab(int index) {
     setState(() {
       _tab = index;
@@ -212,17 +202,14 @@ class _GachiTaAppState extends State<GachiTaApp> {
     unawaited(_controller.refresh());
   }
 
-  // 현재 탭의 최상위 화면 여부 확인
   bool get _isRootPage =>
       [_Page.home, _Page.trips, _Page.notices, _Page.my].contains(_page);
 
-  // 선택한 팟의 아이디를 저장하고, 상세 페이지로 이동
   void _openRide(RideRecord ride) {
     _rideId = ride.id;
     _go(_Page.detail);
   }
 
-  // 팟 ID로 팟 열기
   Future<void> _openRideId(String id) async {
     await _controller.refresh();
     if (!mounted) return;
@@ -236,27 +223,26 @@ class _GachiTaAppState extends State<GachiTaApp> {
     _openRide(ride);
   }
 
-  // 팟 참여 신청 처리
   Future<void> _requestJoin(RideRecord ride) async {
     final request = _joinHandler;
     if (request == null || _joining) return;
     setState(() => _joining = true);
     try {
       final status = _controller.snapshot?.companionStatus;
-      if (status == null || status == CompanionStatus.error) {                  // 조회결과가 null또는 에러인 경우: 중단
+      if (status == null || status == CompanionStatus.error) {
         throw FeatureFailure(_controller.companionMessage);
       }
       if (status == CompanionStatus.ready) {
-        if (!_controller.featureReady(CompanionFeature.blocking))               { // F-10 차단 기능 점검
+        if (!_controller.featureReady(CompanionFeature.blocking)) {
           throw FeatureFailure(
             _controller.featureMessage(CompanionFeature.blocking),
           );
         }
-        final blocked = await widget.repository                                 // 차단한 참여자 존재 여부 확인
+        final blocked = await widget.repository
             .blockedParticipants(ride.id)
             .timeout(const Duration(seconds: 20));
         if (!mounted) return;
-        if (blocked.isNotEmpty) {                                               // F-10 차단 사용자 존재 시, 팝업을 노출
+        if (blocked.isNotEmpty) {
           final proceed = await showDialog<bool>(
             context: _navigator.currentContext!,
             builder: (context) => AlertDialog(
@@ -277,7 +263,7 @@ class _GachiTaAppState extends State<GachiTaApp> {
           if (proceed != true) return;
         }
       }
-      await request(ride.id).timeout(const Duration(seconds: 20));              // 팟 신청 함수 호출
+      await request(ride.id).timeout(const Duration(seconds: 20));
       if (!mounted) return;
       _message('참여 신청을 보냈어요.');
       await _controller.refresh();
@@ -292,7 +278,6 @@ class _GachiTaAppState extends State<GachiTaApp> {
     }
   }
 
-  // 로그아웃
   Future<void> _logout() async {
     try {
       await _push.disconnect().timeout(const Duration(seconds: 20));
@@ -308,26 +293,24 @@ class _GachiTaAppState extends State<GachiTaApp> {
 
   Widget _feed({required bool mine}) => mine
       ? GachiTaTripsPage(
-          controller: _controller,
-          userId: widget.repository.userId,
-          onOpenRide: _openRide,
-          onRatings: () => _go(_Page.rating),
-        )
+    controller: _controller,
+    userId: widget.repository.userId,
+    onOpenRide: _openRide,
+    onRatings: () => _go(_Page.rating),
+  )
       : GachiTaHomePage(
-          controller: _controller,
-          onOpenRide: _openRide,
-          onNotifications: () => _goTab(2),
-          onKeywords: () => _go(_Page.keywords),
-          onCreate: () => _go(_Page.create),
-          onSearchNearby: widget.teamFeatures.onSearchNearby,
-        );
+    controller: _controller,
+    onOpenRide: _openRide,
+    onNotifications: () => _goTab(2),
+    onKeywords: () => _go(_Page.keywords),
+    onCreate: () => _go(_Page.create),
+    onSearchNearby: widget.teamFeatures.onSearchNearby,
+  );
 
-  // 현재 선택한 팟 찾기 (조회 결과 기준)
   RideRecord? get _selectedRide => _controller.snapshot?.rides
       .where((ride) => ride.id == _rideId)
       .firstOrNull;
 
-  // 팟 화면의 예외 처리
   Widget _unavailableRide() => Column(
     children: [
       RidePageHeader(title: '팟', onBack: _back),
@@ -335,7 +318,7 @@ class _GachiTaAppState extends State<GachiTaApp> {
         child: Center(
           child: RideEmptyState(
             message:
-                _controller.snapshot?.rideError ??
+            _controller.snapshot?.rideError ??
                 _controller.error ??
                 (_controller.loading
                     ? '팟 정보를 불러오는 중이에요.'
@@ -350,7 +333,6 @@ class _GachiTaAppState extends State<GachiTaApp> {
     ],
   );
 
-  // 팟 상세 화면 구성
   Widget _detail() {
     final ride = _selectedRide;
     if (ride == null) return _unavailableRide();
@@ -363,10 +345,10 @@ class _GachiTaAppState extends State<GachiTaApp> {
       joining: _joining,
       joinUnavailable: _joinHandler == null,
       onRequestJoin:
-          _joinHandler == null ||
-              _joining ||
-              _controller.loading ||
-              _controller.busy
+      _joinHandler == null ||
+          _joining ||
+          _controller.loading ||
+          _controller.busy
           ? null
           : () => _requestJoin(ride),
       onApplicants: ride.host.id == widget.repository.userId
@@ -375,7 +357,6 @@ class _GachiTaAppState extends State<GachiTaApp> {
     );
   }
 
-  // 외부 화면에 전달할 정보 묶기 (대화방, 신청자 관리 화면 연결 시)
   TeamRideContext _teamContext(RideRecord ride) => TeamRideContext(
     ride: ride,
     userId: widget.repository.userId,
@@ -384,7 +365,6 @@ class _GachiTaAppState extends State<GachiTaApp> {
     onRatings: () => _go(_Page.rating),
   );
 
-  // 팟 생성 함수 호출
   Future<void> _createRide(RideDraft draft) async {
     final create = widget.teamFeatures.onCreateRide;
     if (create == null || _teamBusy) return;
@@ -408,11 +388,10 @@ class _GachiTaAppState extends State<GachiTaApp> {
     }
   }
 
-  // 연결된 공통 동작 실행 (팟id를 받아  실행하는 함수 처리)
   Future<void> _runTeamAction(
-    Future<void> Function(String)? action,
-    String rideId,
-  ) async {
+      Future<void> Function(String)? action,
+      String rideId,
+      ) async {
     if (action == null || _teamBusy) return;
     setState(() => _teamBusy = true);
     try {
@@ -431,17 +410,16 @@ class _GachiTaAppState extends State<GachiTaApp> {
     }
   }
 
-  // 대화방 화면 선택
   Widget _chat() {
     final ride = _selectedRide;
     if (ride == null) return _unavailableRide();
     final canEnter =
         ride.host.id == widget.repository.userId ||
-        ride.members.any(
-          (member) =>
+            ride.members.any(
+                  (member) =>
               member.user.id == widget.repository.userId &&
-              member.status == 'approved',
-        );
+                  member.status == 'approved',
+            );
     if (!canEnter) return _unavailableRide();
     final builder = widget.teamFeatures.chatBuilder;
     if (builder != null) {
@@ -459,14 +437,13 @@ class _GachiTaAppState extends State<GachiTaApp> {
       onBoarding: widget.teamFeatures.onConfirmBoarding == null
           ? null
           : () =>
-                _runTeamAction(widget.teamFeatures.onConfirmBoarding, ride.id),
+          _runTeamAction(widget.teamFeatures.onConfirmBoarding, ride.id),
       onArrival: widget.teamFeatures.onConfirmArrival == null
           ? null
           : () => _runTeamAction(widget.teamFeatures.onConfirmArrival, ride.id),
     );
   }
 
-  // 신청자 화면 선택
   Widget _applicants() {
     final ride = _selectedRide;
     if (ride == null) return _unavailableRide();
@@ -483,7 +460,6 @@ class _GachiTaAppState extends State<GachiTaApp> {
     );
   }
 
-  // 계정 관리 화면 선택
   Widget _account() => Column(
     children: [
       RidePageHeader(title: '계정 관리', onBack: _back),
@@ -495,7 +471,6 @@ class _GachiTaAppState extends State<GachiTaApp> {
     ],
   );
 
-  // 기본 화면의 상태 유지
   Widget _body() => Stack(
     fit: StackFit.expand,
     children: [
@@ -521,7 +496,6 @@ class _GachiTaAppState extends State<GachiTaApp> {
     ],
   );
 
-  // 화면 생성 및 내부 작동 정의
   Widget _pageContent(_Page page) {
     return switch (page) {
       _Page.home => _feed(mine: false),
@@ -567,7 +541,6 @@ class _GachiTaAppState extends State<GachiTaApp> {
     };
   }
 
-  // 공통 디자인과 기본 화면 구조
   @override
   Widget build(BuildContext context) => MaterialApp(
     navigatorKey: _navigator,
@@ -584,49 +557,48 @@ class _GachiTaAppState extends State<GachiTaApp> {
         body: SafeArea(child: _body()),
         floatingActionButton: _page == _Page.home
             ? FloatingActionButton.extended(
-                onPressed: () => _go(_Page.create),
-                backgroundColor: GachiTaTheme.primary,
-                foregroundColor: Colors.white,
-                icon: const Icon(Icons.add),
-                label: const Text('팟 만들기'),
-              )
+          onPressed: () => _go(_Page.create),
+          backgroundColor: GachiTaTheme.primary,
+          foregroundColor: Colors.white,
+          icon: const Icon(Icons.add),
+          label: const Text('팟 만들기'),
+        )
             : null,
-        bottomNavigationBar: _isRootPage                                          // 하단 탭
+        bottomNavigationBar: _isRootPage
             ? NavigationBar(
-                selectedIndex: _tab,
-                height: 68,
-                backgroundColor: Colors.white,
-                indicatorColor: GachiTaTheme.primaryLight,
-                onDestinationSelected: _goTab,
-                destinations: const [                                             // 하단 탭의 아이콘과 표시 이름 정의
-                  NavigationDestination(
-                    icon: Icon(Icons.home_outlined),
-                    selectedIcon: Icon(Icons.home),
-                    label: '홈',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.luggage_outlined),
-                    selectedIcon: Icon(Icons.luggage),
-                    label: '내 팟',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.notifications_none),
-                    selectedIcon: Icon(Icons.notifications),
-                    label: '알림',
-                  ),
-                  NavigationDestination(
-                    icon: Icon(Icons.person_outline),
-                    selectedIcon: Icon(Icons.person),
-                    label: 'MY',
-                  ),
-                ],
-              )
+          selectedIndex: _tab,
+          height: 68,
+          backgroundColor: Colors.white,
+          indicatorColor: GachiTaTheme.primaryLight,
+          onDestinationSelected: _goTab,
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.home_outlined),
+              selectedIcon: Icon(Icons.home),
+              label: '홈',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.luggage_outlined),
+              selectedIcon: Icon(Icons.luggage),
+              label: '내 팟',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.notifications_none),
+              selectedIcon: Icon(Icons.notifications),
+              label: '알림',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.person_outline),
+              selectedIcon: Icon(Icons.person),
+              label: 'MY',
+            ),
+          ],
+        )
             : null,
       ),
     ),
   );
 
-  // 자원 정리
   @override
   void dispose() {
     _push.dispose();
