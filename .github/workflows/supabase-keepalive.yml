@@ -15,8 +15,8 @@ jobs:
       - name: Call keepalive RPC
         env:
           # 앱에도 들어가는 공개용(publishable) 키라 노출돼도 괜찮다. secret 키는 절대 넣지 말 것.
-          SUPABASE_URL: https://bsunxmbrbnqacbqvunbr.supabase.co
-          SUPABASE_PUBLISHABLE_KEY: sb_publishable_kvBHaFjsplNNbOsNR8cC_w_CdWJfEui
+          SUPABASE_URL: https://vkacrutpiboiominjwua.supabase.co
+          SUPABASE_PUBLISHABLE_KEY: sb_publishable_NWAnU-h3T3PmDcUnoWu12A_6jCHnKWW
         run: |
           status=$(curl -s -o response.txt -w "%{http_code}" -X POST \
             "$SUPABASE_URL/rest/v1/rpc/keepalive" \

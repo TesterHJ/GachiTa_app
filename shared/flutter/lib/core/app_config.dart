@@ -7,11 +7,11 @@ class AppConfig {
   );
   static const supabaseUrl = String.fromEnvironment(
     'SUPABASE_URL',
-    defaultValue: 'https://zvuqhfmjqbqcqseqmeht.supabase.co',
+    defaultValue: 'https://vkacrutpiboiominjwua.supabase.co',
   );
   static const supabaseKey = String.fromEnvironment(
     'SUPABASE_PUBLISHABLE_KEY',
-    defaultValue: 'sb_publishable_50KrstaGmNQEyVcvtcSGyg_JPRBUud_',
+    defaultValue: 'sb_publishable_NWAnU-h3T3PmDcUnoWu12A_6jCHnKWW',
   );
   static const firebaseApiKey = String.fromEnvironment('FIREBASE_API_KEY');
   static const firebaseAppId = String.fromEnvironment('FIREBASE_APP_ID');
