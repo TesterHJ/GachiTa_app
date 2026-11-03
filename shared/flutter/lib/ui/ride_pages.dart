@@ -3961,27 +3961,126 @@ class _TimeWheelState extends State<_TimeWheel> {
       ),
       child: IgnorePointer(
         ignoring: !widget.enabled,
-        child: CupertinoPicker(
-          key: ValueKey(widget.slots.length),
-          scrollController: _controller,
-          itemExtent: 40,
-          useMagnifier: true,
-          magnification: 1.15,
-          onSelectedItemChanged: (index) => widget.onChanged(widget.slots[index]),
+        child: Stack(
           children: [
-            for (final time in widget.slots)
-              Center(
-                child: Text(
-                  time,
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
+            CupertinoPicker(
+              key: ValueKey(widget.slots.length),
+              scrollController: _controller,
+              itemExtent: 40,
+              useMagnifier: true,
+              magnification: 1.15,
+              onSelectedItemChanged: (index) =>
+                  widget.onChanged(widget.slots[index]),
+              children: [
+                for (final time in widget.slots)
+                  Center(
+                    child: Text(
+                      time,
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
-                ),
+              ],
+            ),
+            // 가운데 숫자를 누르면 키보드로 직접 입력 (드래그는 휠로 그대로 전달)
+            Center(
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: _typeTime,
+                child: const SizedBox(width: 160, height: 44),
               ),
+            ),
           ],
         ),
       ),
     );
   }
+
+  Future<void> _typeTime() async {
+    final time = await showDialog<String>(
+      context: context,
+      builder: (_) => _TimeInputDialog(slots: widget.slots),
+    );
+    if (!mounted || time == null) return;
+    widget.onChanged(time);
+    _controller.animateToItem(
+      widget.slots.indexOf(time),
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeOut,
+    );
+  }
+}
+
+/// 출발 시각 직접 입력: "1830", "18:30", "930" 모두 받는다.
+class _TimeInputDialog extends StatefulWidget {
+  const _TimeInputDialog({required this.slots});
+
+  final List<String> slots;
+
+  @override
+  State<_TimeInputDialog> createState() => _TimeInputDialogState();
+}
+
+class _TimeInputDialogState extends State<_TimeInputDialog> {
+  final _text = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _apply() {
+    final digits = _text.text.replaceAll(RegExp(r'\D'), '');
+    if (digits.length < 3 || digits.length > 4) {
+      setState(() => _error = '예: 1830 또는 18:30');
+      return;
+    }
+    final hour = int.parse(digits.substring(0, digits.length - 2));
+    final minute = int.parse(digits.substring(digits.length - 2));
+    if (hour > 23 || minute > 59) {
+      setState(() => _error = '올바른 시각을 입력해 주세요.');
+      return;
+    }
+    if (minute % 15 != 0) {
+      setState(() => _error = '15분 단위(00, 15, 30, 45분)로 입력해 주세요.');
+      return;
+    }
+    final time =
+        '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+    if (!widget.slots.contains(time)) {
+      setState(
+        () => _error = '고를 수 없는 시각이에요. ${widget.slots.first}~${widget.slots.last} 사이로 입력해 주세요.',
+      );
+      return;
+    }
+    Navigator.pop(context, time);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('출발 시각 입력'),
+    content: TextField(
+      controller: _text,
+      autofocus: true,
+      keyboardType: TextInputType.datetime,
+      maxLength: 5,
+      decoration: InputDecoration(
+        hintText: '예: 1830',
+        errorText: _error,
+        counterText: '',
+      ),
+      onSubmitted: (_) => _apply(),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('취소'),
+      ),
+      TextButton(onPressed: _apply, child: const Text('확인')),
+    ],
+  );
 }
