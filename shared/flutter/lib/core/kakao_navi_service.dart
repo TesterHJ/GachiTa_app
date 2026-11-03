@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 class SpotItem {
   final String id;
@@ -107,29 +106,8 @@ class KakaoNaviService {
     ),
   ];
 
-  static List<SpotItem>? _cachedSpots;
-
-  /// Supabase의 `spots` 테이블에서 거점 목록을 조회하며 실패 시 기본 목록을 반환합니다.
+  /// 데이터베이스 요청 없이 내장 거점 목록을 즉시 반환합니다.
   static Future<List<SpotItem>> fetchSpots() async {
-    if (_cachedSpots != null && _cachedSpots!.isNotEmpty) {
-      return _cachedSpots!;
-    }
-    try {
-      final response = await Supabase.instance.client
-          .from('spots')
-          .select()
-          .order('id');
-      final list = (response as List)
-          .map((e) => SpotItem.fromJson(Map<String, dynamic>.from(e as Map)))
-          .toList();
-      if (list.isNotEmpty) {
-        _cachedSpots = list;
-        return list;
-      }
-    } catch (e) {
-      debugPrint('spots 테이블 조회 폴백 사용: $e');
-    }
-    _cachedSpots = fallbackSpots;
     return fallbackSpots;
   }
 
@@ -298,6 +276,7 @@ class KakaoNaviService {
                 math.sin(dLon / 2) *
                 math.sin(dLon / 2);
     final c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+
     return r * c;
   }
 }

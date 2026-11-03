@@ -581,7 +581,7 @@ class _GachiTaHomePageState extends State<GachiTaHomePage> {
 
     return _LiveFrame(
       controller: widget.controller,
-      title: '동행팟 찾기',
+      title: '같이타',
       rideQuery: true,
       child: Column(
         children: [

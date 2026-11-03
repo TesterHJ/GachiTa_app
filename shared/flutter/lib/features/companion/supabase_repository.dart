@@ -203,19 +203,22 @@ class SupabaseCompanionRepository extends CompanionRepository {
     if (rows.isEmpty) {
       return (rides: <RideRecord>[], profiles: <String, ProfileStats>{});
     }
-    final roster = await client.rpc(
-      'list_ride_profiles',
-      params: {'p_ride_ids': rows.map((r) => r['id']).toList()},
-    );
     final members = <String, List<Map<String, dynamic>>>{};
-    for (final row in roster as List) {
-      final m = Map<String, dynamic>.from(row as Map);
-      members.putIfAbsent(m['ride_id'] as String, () => []).add({
-        // Only presentation data; never raw boarding/no-show/history rows.
-        'status': 'approved',
-        'user': {'id': m['user_id'], 'display_name': m['display_name']},
-      });
-    }
+    // Roster is presentation only; a failure must not block the whole feed (홍).
+    try {
+      final roster = await client.rpc(
+        'list_ride_profiles',
+        params: {'p_ride_ids': rows.map((r) => r['id']).toList()},
+      );
+      for (final row in roster as List) {
+        final m = Map<String, dynamic>.from(row as Map);
+        members.putIfAbsent(m['ride_id'] as String, () => []).add({
+          // Only presentation data; never raw boarding/no-show/history rows.
+          'status': 'approved',
+          'user': {'id': m['user_id'], 'display_name': m['display_name']},
+        });
+      }
+    } catch (_) {}
     // F-04: the caller's own pending request, shown as "승인 기다리는 중".
     // RLS (memberships_read_self) returns only the caller's own rows.
     try {
@@ -234,16 +237,20 @@ class SupabaseCompanionRepository extends CompanionRepository {
     } catch (_) {
       // Pending state is a convenience; the feed still loads without it.
     }
-    final rowsOfHosts = await client.rpc(
-      'get_user_summaries',
-      params: {
-        'p_user_ids': rows.map((r) => r['host_id'] as String).toSet().toList(),
-      },
-    );
+    final hostIds = rows.map((r) => r['host_id'] as String).toSet().toList();
     final hosts = <String, UserSummary>{};
-    for (final row in rowsOfHosts as List) {
-      final user = _user(Map<String, dynamic>.from(row as Map));
-      hosts[user.id] = user;
+    try {
+      final rowsOfHosts = await client.rpc(
+        'get_user_summaries',
+        params: {'p_user_ids': hostIds},
+      );
+      for (final row in rowsOfHosts as List) {
+        final user = _user(Map<String, dynamic>.from(row as Map));
+        hosts[user.id] = user;
+      }
+    } catch (_) {}
+    for (final hostId in hostIds) {
+      hosts.putIfAbsent(hostId, () => UserSummary(id: hostId, name: '방장'));
     }
     final records = rows
         .map(
