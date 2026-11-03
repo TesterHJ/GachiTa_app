@@ -178,11 +178,26 @@ class SupabaseCompanionRepository extends CompanionRepository {
     );
   });
   Future<RideFeed> _readRideFeed({String? rideId}) async {
+    // Mirror companion_private.can_read_ride: anyone's recruiting/full rides, plus
+    // rides the caller hosts or joined. Extra permissive rides policies on a project
+    // must not leak rows that list_ride_profiles would then reject with 42501.
+    final joined = await client
+        .from('ride_memberships')
+        .select('ride_id')
+        .eq('user_id', userId)
+        .eq('status', 'approved');
+    final visible = [
+      'status.in.(recruiting,full)',
+      'host_id.eq.$userId',
+      if (joined.isNotEmpty)
+        'id.in.(${joined.map((m) => m['ride_id']).join(',')})',
+    ].join(',');
     var query = client
         .from('rides')
         .select(
           'id,host_id,origin_name,destination_name,condition_text,capacity,departure_at,departed_at,ended_at,status',
-        );
+        )
+        .or(visible);
     if (rideId != null) query = query.eq('id', rideId);
     final rows = await query.order('departure_at').limit(100);
     if (rows.isEmpty) {

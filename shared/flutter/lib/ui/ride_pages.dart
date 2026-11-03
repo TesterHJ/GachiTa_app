@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -2118,57 +2119,11 @@ class _CreateRidePageState extends State<_CreateRidePage> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 4,
-                    childAspectRatio: 2.2,
-                    crossAxisSpacing: 8,
-                    mainAxisSpacing: 8,
-                  ),
-                  itemCount: _timeSlots.length,
-                  itemBuilder: (context, index) {
-                    final time = _timeSlots[index];
-                    final isSelected = _selectedTime == time;
-                    final isPassed = _isTimePassed(time);
-
-                    return GestureDetector(
-                      onTap: (isPassed || _busy)
-                          ? null
-                          : () => setState(() => _selectedTime = time),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: isPassed
-                              ? Colors.grey.shade200
-                              : (isSelected
-                              ? _primary
-                              : Colors.grey.shade50),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: isPassed
-                                ? Colors.grey.shade300
-                                : (isSelected
-                                ? _primary
-                                : Colors.transparent),
-                          ),
-                        ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          time,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: isPassed
-                                ? Colors.grey.shade400
-                                : (isSelected
-                                ? Colors.white
-                                : Colors.grey.shade700),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
+                _TimeWheel(
+                  slots: _timeSlots.where((t) => !_isTimePassed(t)).toList(),
+                  value: _selectedTime,
+                  enabled: !_busy,
+                  onChanged: (time) => setState(() => _selectedTime = time),
                 ),
                 const SizedBox(height: 28),
 
@@ -3934,4 +3889,99 @@ class _NoResultsPage extends StatelessWidget {
       ),
     ],
   );
+}
+
+/// 출발 시각 휠: 위아래로 드래그하면 15분 단위로 바뀐다.
+class _TimeWheel extends StatefulWidget {
+  const _TimeWheel({
+    required this.slots,
+    required this.value,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final List<String> slots;
+  final String? value;
+  final bool enabled;
+  final ValueChanged<String> onChanged;
+
+  @override
+  State<_TimeWheel> createState() => _TimeWheelState();
+}
+
+class _TimeWheelState extends State<_TimeWheel> {
+  late FixedExtentScrollController _controller = FixedExtentScrollController(
+    initialItem: _indexOf(widget.value),
+  );
+
+  int _indexOf(String? value) {
+    final index = value == null ? -1 : widget.slots.indexOf(value);
+    return index < 0 ? 0 : index;
+  }
+
+  @override
+  void didUpdateWidget(covariant _TimeWheel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 날짜가 바뀌어 고를 수 있는 시각 목록이 달라지면 휠 위치를 다시 맞춘다
+    if (oldWidget.slots.length != widget.slots.length) {
+      _controller.dispose();
+      _controller = FixedExtentScrollController(
+        initialItem: _indexOf(widget.value),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.slots.isEmpty) {
+      return Container(
+        height: 56,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: Colors.grey.shade100,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Text(
+          '오늘은 고를 수 있는 시각이 없어요. 다른 날짜를 골라 주세요.',
+          style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+        ),
+      );
+    }
+    return Container(
+      height: 168,
+      decoration: BoxDecoration(
+        color: Colors.grey.shade50,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: IgnorePointer(
+        ignoring: !widget.enabled,
+        child: CupertinoPicker(
+          key: ValueKey(widget.slots.length),
+          scrollController: _controller,
+          itemExtent: 40,
+          useMagnifier: true,
+          magnification: 1.15,
+          onSelectedItemChanged: (index) => widget.onChanged(widget.slots[index]),
+          children: [
+            for (final time in widget.slots)
+              Center(
+                child: Text(
+                  time,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }
