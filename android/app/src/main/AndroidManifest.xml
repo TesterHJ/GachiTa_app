@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Supabase 서버 통신. 릴리스 빌드에도 필요 (기본 템플릿은 debug 에만 들어 있음) -->
-    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application
         android:label="같이타"
         android:name="${applicationName}"

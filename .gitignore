@@ -44,10 +44,18 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
-# Local development configuration (Supabase URL/key)
+# Widget Preview related
+.widget_preview/
+
+# Local development configuration and server credentials
+.env
+.env.*
+!.env.example
 config/*.json
 !config/*.example.json
-
-# Supabase server secrets (never commit)
-supabase/.env
 **/service-account*.json
+android/app/google-services.json
+
+# Supabase CLI local files
+supabase/.temp/
+supabase/.branches/
