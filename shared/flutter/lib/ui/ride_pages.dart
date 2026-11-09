@@ -2400,12 +2400,21 @@ class GachiTaTripsPage extends StatelessWidget {
           r.participants.any((m) => m.user.id == userId),
     )
         .toList();
+    // 내가 참가 신청하고 방장 승인을 기다리는 팟
+    final waiting = (snapshot?.rides ?? <RideRecord>[])
+        .where(
+          (r) => r.members.any(
+            (m) => m.status == 'pending' && m.user.id == userId,
+          ),
+        )
+        .toList();
     return _LiveFrame(
       controller: controller,
       title: '내 팟',
       rideQuery: true,
       child: _TripsPage(
         rides: rows.map((r) => _RideView(r, controller, userId)).toList(),
+        waiting: waiting.map((r) => _RideView(r, controller, userId)).toList(),
         onOpenChat: (v) => onOpenRide(v.record),
         onOpenRating: onRatings,
         ratingTasks: controller.featureReady(CompanionFeature.profile)
@@ -2421,11 +2430,13 @@ class GachiTaTripsPage extends StatelessWidget {
 class _TripsPage extends StatelessWidget {
   const _TripsPage({
     required this.rides,
+    required this.waiting,
     required this.onOpenChat,
     required this.onOpenRating,
     required this.ratingTasks,
   });
   final List<_RideView> rides;
+  final List<_RideView> waiting;
   final ValueChanged<_RideView> onOpenChat;
   final VoidCallback onOpenRating;
   final List<RatingTask> ratingTasks;
@@ -2449,6 +2460,21 @@ class _TripsPage extends StatelessWidget {
               ),
             for (final ride in rides)
               _RideCard(ride: ride, onTap: () => onOpenChat(ride)),
+            if (waiting.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              Text(
+                '승인 기다리는 중 ${waiting.length}',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                '참가 신청한 팟이에요. 방장이 승인하면 위 참여 중으로 옮겨져요.',
+                style: TextStyle(fontSize: 13, color: _muted),
+              ),
+              const SizedBox(height: 10),
+              for (final ride in waiting)
+                _RideCard(ride: ride, onTap: () => onOpenChat(ride)),
+            ],
             const SizedBox(height: 20),
             if (ratingTasks.any((task) => task.pending.isNotEmpty))
               Card(
