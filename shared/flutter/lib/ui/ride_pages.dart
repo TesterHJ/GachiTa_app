@@ -1611,7 +1611,7 @@ class _CreateRidePageState extends State<_CreateRidePage> {
   }
 
   void _initTimeSlots() {
-    for (int hour = 6; hour <= 23; hour++) {
+    for (int hour = 0; hour <= 23; hour++) {
       for (int min = 0; min < 60; min += 15) {
         final hStr = hour.toString().padLeft(2, '0');
         final mStr = min.toString().padLeft(2, '0');
@@ -1638,6 +1638,8 @@ class _CreateRidePageState extends State<_CreateRidePage> {
   }
 
   void _ensureValidTimeForSelectedDate() {
+    // 날짜를 바꿔도 고른 시각이 그 날짜에 유효하면 그대로 둔다 (새벽 00:00으로 튀지 않게)
+    if (_selectedTime != null && !_isTimePassed(_selectedTime!)) return;
     for (final slot in _timeSlots) {
       if (!_isTimePassed(slot)) {
         setState(() {
