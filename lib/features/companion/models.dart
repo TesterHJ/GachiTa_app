@@ -198,6 +198,17 @@ class Keyword {
   final bool enabled;
 }
 
+class NotificationPreferences {
+  const NotificationPreferences({
+    this.chatEnabled = true,
+    this.rideEnabled = true,
+  });
+  final bool chatEnabled;
+  final bool rideEnabled;
+}
+
+enum NoticeTarget { detail, applicants, chat, rating, inbox }
+
 class AppNotice {
   const AppNotice({
     required this.id,
@@ -206,7 +217,16 @@ class AppNotice {
     required this.body,
     required this.createdAt,
     this.readAt,
+    this.source = 'keyword',
+    this.eventType = 'keyword_match',
+    this.target = NoticeTarget.detail,
+    this.expiresAt,
   });
+  final String source;
+  final String eventType;
+  final NoticeTarget target;
+  final DateTime? expiresAt;
+  bool expired(DateTime now) => expiresAt != null && !now.isBefore(expiresAt!);
   final String id;
   final String rideId;
   final String title;
@@ -217,7 +237,7 @@ class AppNotice {
 
 enum CompanionStatus { ready, missing, error }
 
-enum CompanionFeature { profile, keywords, blocking }
+enum CompanionFeature { profile, keywords, blocking, notifications }
 
 const companionMissingMessage =
     'F-07·F-08·F-10 마이그레이션이 적용되지 않았어요. 적용 후 다시 불러와 주세요.';
@@ -238,6 +258,8 @@ class FeatureSnapshot {
     this.ratingTasks = const [],
     this.notices = const [],
     this.hostStats = const {},
+    this.notificationsInstalled = false,
+    this.notificationPreferences = const NotificationPreferences(),
   });
   final UserSummary? account;
   final String? accountError;
@@ -247,10 +269,17 @@ class FeatureSnapshot {
   final Map<CompanionFeature, String> featureErrors;
   final String? rideError;
   bool get companionReady => companionStatus == CompanionStatus.ready;
+  final bool notificationsInstalled;
+  final NotificationPreferences notificationPreferences;
   bool featureReady(CompanionFeature feature) =>
-      companionReady && !featureErrors.containsKey(feature);
+      companionReady &&
+      (feature != CompanionFeature.notifications || notificationsInstalled) &&
+      !featureErrors.containsKey(feature);
   String featureMessage(CompanionFeature feature) =>
-      featureErrors[feature] ?? companionMessage;
+      featureErrors[feature] ??
+      (feature == CompanionFeature.notifications && !notificationsInstalled
+          ? '채팅·운행 알림 연결을 준비 중이에요. 키워드 알림은 계속 확인할 수 있어요.'
+          : companionMessage);
   String get companionMessage => companionStatus == CompanionStatus.missing
       ? companionMissingMessage
       : companionError ?? '기능 정보를 불러오지 못했어요. 다시 시도해 주세요.';
@@ -261,6 +290,30 @@ class FeatureSnapshot {
   final List<RatingTask> ratingTasks;
   final List<AppNotice> notices;
   final Map<String, ProfileStats> hostStats;
+  FeatureSnapshot withInbox({
+    required List<AppNotice> notices,
+    required NotificationPreferences preferences,
+    required bool installed,
+  }) => FeatureSnapshot(
+    account: account,
+    accountError: accountError,
+    profile: profile,
+    keywords: keywords,
+    keywordAlertsEnabled: keywordAlertsEnabled,
+    blockedUsers: blockedUsers,
+    rides: rides,
+    rideError: rideError,
+    companionStatus: companionStatus,
+    companionError: companionError,
+    featureErrors: Map.of(featureErrors)
+      ..remove(CompanionFeature.notifications),
+    ratingTasks: ratingTasks,
+    notices: notices,
+    hostStats: hostStats,
+    notificationsInstalled: installed,
+    notificationPreferences: preferences,
+  );
+
   Set<String> get blockedIds => blockedUsers.map((u) => u.id).toSet();
 }
 

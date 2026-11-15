@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../core/team_features.dart';
 import '../../ui/gachita_theme.dart';
 import '../../ui/ride_pages.dart' show RidePageHeader;
+import '../companion/controller.dart';
+import '../companion/screens.dart' show showCompanionProfile;
 import 'ride_flow_repository.dart';
 import 'ride_flow_widgets.dart';
 
@@ -28,6 +30,11 @@ class _RideManagePageState extends State<RideManagePage> {
 
   RideFlowRepository get _repo => widget.repository;
   String get _rideId => widget.rideContext.ride.id;
+
+  void _openProfile(String userId) {
+    final controller = widget.rideContext.profileController;
+    if (controller != null) showCompanionProfile(context, controller, userId);
+  }
 
   @override
   void initState() {
@@ -233,6 +240,11 @@ class _RideManagePageState extends State<RideManagePage> {
                     for (final applicant in applicants)
                       _ApplicantCard(
                         applicant: applicant,
+                        profileController: widget.rideContext.profileController,
+                        onOpenProfile:
+                            widget.rideContext.profileController == null
+                            ? null
+                            : () => _openProfile(applicant.id),
                         busy: _acting,
                         canApprove: canApprove,
                         onApprove: () => _run(
@@ -246,12 +258,21 @@ class _RideManagePageState extends State<RideManagePage> {
                       Card(
                         margin: const EdgeInsets.only(bottom: 8),
                         child: ListTile(
-                          leading: RideFlowAvatar(name: member.name),
+                          leading: RideFlowAvatar(
+                            name: member.name,
+                            userId: member.id,
+                            controller: widget.rideContext.profileController,
+                          ),
                           title: Text(member.name),
                           subtitle: member.isHost ? const Text('방장 (나)') : null,
+                          onTap: widget.rideContext.profileController == null
+                              ? null
+                              : () => _openProfile(member.id),
                           trailing: !member.isHost && state.changesAllowed
                               ? TextButton(
-                                  onPressed: _acting ? null : () => _kick(member),
+                                  onPressed: _acting
+                                      ? null
+                                      : () => _kick(member),
                                   style: TextButton.styleFrom(
                                     foregroundColor: GachiTaTheme.danger,
                                   ),
@@ -289,8 +310,12 @@ class _ApplicantCard extends StatelessWidget {
     required this.canApprove,
     required this.onApprove,
     required this.onReject,
+    this.profileController,
+    this.onOpenProfile,
   });
   final RideApplicant applicant;
+  final CompanionController? profileController;
+  final VoidCallback? onOpenProfile;
   final bool busy;
   final bool canApprove;
   final VoidCallback onApprove;
@@ -305,7 +330,12 @@ class _ApplicantCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              RideFlowAvatar(name: applicant.name, radius: 20),
+              RideFlowAvatar(
+                name: applicant.name,
+                userId: applicant.id,
+                controller: profileController,
+                radius: 20,
+              ),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
@@ -314,12 +344,15 @@ class _ApplicantCard extends StatelessWidget {
                     Row(
                       children: [
                         Flexible(
-                          child: Text(
-                            applicant.name,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
+                          child: InkWell(
+                            onTap: onOpenProfile,
+                            child: Text(
+                              applicant.name,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                         ),
@@ -358,7 +391,9 @@ class _ApplicantCard extends StatelessWidget {
               Expanded(
                 child: FilledButton(
                   onPressed: busy || !canApprove ? null : onApprove,
-                  style: FilledButton.styleFrom(minimumSize: const Size(44, 48)),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(44, 48),
+                  ),
                   child: const Text('승인'),
                 ),
               ),

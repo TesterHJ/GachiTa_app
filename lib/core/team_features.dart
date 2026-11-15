@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../features/companion/controller.dart';
 import '../features/companion/models.dart';
 
 enum RideCategory { taxi, carpool }
@@ -33,6 +34,8 @@ class TeamRideContext {
     required this.onBack,
     required this.onRefresh,
     required this.onRatings,
+    this.profileController,
+    this.onChatMessagesDisplayed,
   });
 
   final RideRecord ride;
@@ -40,6 +43,10 @@ class TeamRideContext {
   final VoidCallback onBack;
   final Future<void> Function() onRefresh;
   final VoidCallback onRatings;
+  final CompanionController? profileController;
+
+  /// Server timestamp of the newest message rendered at the bottom of this chat.
+  final ValueChanged<DateTime>? onChatMessagesDisplayed;
 }
 
 typedef TeamRideScreenBuilder = Widget Function(

@@ -82,9 +82,11 @@ class _NoticeView {
     required this.message,
     this.isRating = false,
     this.onOpen,
+    this.unread = false,
   });
   final String title, message;
   final bool isRating;
+  final bool unread;
   final VoidCallback? onOpen;
 }
 
@@ -1174,43 +1176,54 @@ class _RideDetailPageState extends State<_RideDetailPage> {
           children: [
             Row(
               children: [
-                const CircleAvatar(
-                  radius: 24,
-                  backgroundColor: _primaryLight,
-                  child: Icon(Icons.person, color: _primary, size: 28),
-                ),
-                const SizedBox(width: 12),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    InkWell(
-                      onTap: () => showCompanionProfile(
-                        context,
-                        ride.controller,
-                        ride.record.host.id,
-                      ),
-                      child: Text(
-                        ride.host,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
+                Expanded(
+                  child: InkWell(
+                    onTap: () => showCompanionProfile(
+                      context,
+                      ride.controller,
+                      ride.record.host.id,
                     ),
-                    const SizedBox(height: 4),
-                    Row(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Row(
                       children: [
-                        const Icon(Icons.star, size: 16, color: Colors.amber),
-                        const SizedBox(width: 4),
-                        Text(
-                          ride.ratingLabel,
-                          style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+                        ProfileAvatar(
+                          controller: ride.controller,
+                          user: ride.record.host,
+                          radius: 24,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                ride.host,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Row(
+                                children: [
+                                  const Icon(Icons.star, size: 16, color: Colors.amber),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    ride.ratingLabel,
+                                    style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
                         ),
                       ],
                     ),
-                  ],
+                  ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 12),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   decoration: BoxDecoration(
@@ -1324,10 +1337,13 @@ class _RideDetailPageState extends State<_RideDetailPage> {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 ),
               )
-                  : Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  : Wrap(
+                alignment: WrapAlignment.spaceAround,
+                spacing: 16,
+                runSpacing: 8,
                 children: [
                   Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
                       const Icon(Icons.straighten, size: 16, color: _primary),
                       const SizedBox(width: 6),
@@ -1337,8 +1353,8 @@ class _RideDetailPageState extends State<_RideDetailPage> {
                       ),
                     ],
                   ),
-                  Container(width: 1, height: 16, color: Colors.grey.shade300),
                   Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
                       const Icon(Icons.directions_car, size: 16, color: _primary),
                       const SizedBox(width: 6),
@@ -1471,7 +1487,8 @@ class _RideDetailPageState extends State<_RideDetailPage> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       const Text('1인당 예상 금액', style: TextStyle(color: Colors.black87, fontSize: 14)),
-                      Text(
+                      const SizedBox(width: 12),
+                      Expanded(child: Text(
                         calculatedPerPersonFare > 0
                             ? '약 ${NumberFormat('#,###').format(calculatedPerPersonFare)}원'
                             : '예상 요금 불러오는 중...',
@@ -1480,7 +1497,8 @@ class _RideDetailPageState extends State<_RideDetailPage> {
                           fontWeight: FontWeight.bold,
                           color: _primary,
                         ),
-                      ),
+                        textAlign: TextAlign.end,
+                      )),
                     ],
                   ),
                   const SizedBox(height: 4),
@@ -2714,9 +2732,11 @@ class GachiTaRatingPage extends StatefulWidget {
     super.key,
     required this.controller,
     required this.onBack,
+    this.initialRideId,
   });
   final CompanionController controller;
   final VoidCallback onBack;
+  final String? initialRideId;
   @override
   State<GachiTaRatingPage> createState() => _GachiTaRatingPageState();
 }
@@ -2729,6 +2749,7 @@ class _GachiTaRatingPageState extends State<GachiTaRatingPage> {
   @override
   void initState() {
     super.initState();
+    _rideId = widget.initialRideId;
     _timer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) setState(() {});
     });
@@ -2774,9 +2795,9 @@ class _GachiTaRatingPageState extends State<GachiTaRatingPage> {
   Widget build(BuildContext context) {
     final c = widget.controller,
         tasks = c.snapshot?.ratingTasks ?? <RatingTask>[];
-    final task =
-        tasks.where((t) => t.ride.id == _rideId).firstOrNull ??
-            tasks.firstOrNull;
+    final task = _rideId == null
+        ? tasks.firstOrNull
+        : tasks.where((t) => t.ride.id == _rideId).firstOrNull;
     if (task == null) {
       return _LiveFrame(
         controller: c,
@@ -3615,17 +3636,20 @@ class GachiTaNoticesPage extends StatelessWidget {
     required this.controller,
     required this.onOpenRide,
     required this.onRatings,
+    this.onOpenNotice,
   });
   final CompanionController controller;
   final Future<void> Function(String) onOpenRide;
   final VoidCallback onRatings;
+  final Future<void> Function(AppNotice)? onOpenNotice;
   @override
   Widget build(BuildContext context) {
     final s = controller.snapshot;
     final notices = <_NoticeView>[
       if (controller.featureReady(CompanionFeature.profile))
         for (final task in s!.ratingTasks.where(
-              (t) => t.pending.isNotEmpty && t.ride.ratingOpen(DateTime.now()),
+              (t) => t.pending.isNotEmpty && t.ride.ratingOpen(DateTime.now()) &&
+                  !s.notices.any((n) => n.eventType == 'ride_ended' && n.rideId == t.ride.id),
         ))
           _NoticeView(
             title: '함께 탄 사람을 평가해 주세요',
@@ -3637,12 +3661,14 @@ class GachiTaNoticesPage extends StatelessWidget {
         _NoticeView(
           title: notice.title,
           message: notice.body,
+          unread: notice.readAt == null,
           onOpen: controller.busy || controller.loading
               ? null
               : () async {
+            if (onOpenNotice != null) { await onOpenNotice!(notice); return; }
             final success = await controller.perform(
                   () => controller.repository.markNoticeRead(notice.id),
-              feature: CompanionFeature.keywords,
+              feature: s?.notificationsInstalled == true ? CompanionFeature.notifications : CompanionFeature.keywords,
             );
             if (success) await onOpenRide(notice.rideId);
           },
@@ -3651,20 +3677,35 @@ class GachiTaNoticesPage extends StatelessWidget {
     return _LiveFrame(
       controller: controller,
       title: '알림',
-      feature: CompanionFeature.keywords,
-      child: _NotificationsPage(notices: notices, onOpenRating: onRatings),
+      feature: s?.notificationsInstalled == true ? CompanionFeature.notifications : CompanionFeature.keywords,
+      child: _NotificationsPage(
+        notices: notices,
+        onOpenRating: onRatings,
+        error: controller.inboxError,
+        onRetry: controller.refreshInbox,
+      ),
     );
   }
 }
 
 class _NotificationsPage extends StatelessWidget {
-  const _NotificationsPage({required this.notices, required this.onOpenRating});
+  const _NotificationsPage({required this.notices, required this.onOpenRating, this.error, this.onRetry});
   final List<_NoticeView> notices;
   final VoidCallback onOpenRating;
+  final String? error;
+  final VoidCallback? onRetry;
   @override
   Widget build(BuildContext context) => Column(
     children: [
       const _PageHeader(title: '알림'),
+      if (error != null)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(children: [
+            const Expanded(child: Text('알림을 갱신하지 못했어요. 이전 알림을 표시하고 있어요.')),
+            TextButton(onPressed: onRetry, child: const Text('다시 불러오기')),
+          ]),
+        ),
       Expanded(
         child: ListView(
           padding: const EdgeInsets.all(16),
@@ -3700,7 +3741,7 @@ class _NotificationsPage extends StatelessWidget {
                     notice.message,
                     style: const TextStyle(fontSize: 12),
                   ),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: notice.unread ? const Badge(label: Text('새 알림'), child: Icon(Icons.chevron_right)) : const Icon(Icons.chevron_right),
                   onTap: notice.isRating ? onOpenRating : notice.onOpen,
                 ),
               ),
@@ -3722,106 +3763,108 @@ class GachiTaSettingsPage extends StatelessWidget {
   final VoidCallback onBack;
   final Future<void> Function() enablePush;
   @override
-  Widget build(BuildContext context) => _LiveFrame(
-    controller: controller,
-    title: '알림 설정',
-    onBack: onBack,
-    feature: CompanionFeature.keywords,
-    child: _NotificationSettingsPage(
-      chatEnabled: null,
-      keywordEnabled: controller.snapshot?.keywordAlertsEnabled ?? false,
+  Widget build(BuildContext context) {
+    final installed = controller.featureReady(CompanionFeature.notifications);
+    final preferences =
+        controller.snapshot?.notificationPreferences ??
+        const NotificationPreferences();
+    final busy = controller.busy || controller.loading;
+    return _LiveFrame(
+      controller: controller,
+      title: '알림 설정',
       onBack: onBack,
-      onChatChanged: null,
-      busy: controller.busy || controller.loading,
-      onKeywordChanged: (v) => controller.perform(
-            () => controller.repository.setKeywordAlerts(v),
-        feature: CompanionFeature.keywords,
-      ),
-      enablePush: () async {
-        await controller.perform(
-          enablePush,
-          allowUserInteraction: true,
-          feature: CompanionFeature.keywords,
-        );
-      },
-    ),
-  );
-}
-
-class _NotificationSettingsPage extends StatelessWidget {
-  const _NotificationSettingsPage({
-    required this.chatEnabled,
-    required this.keywordEnabled,
-    required this.onBack,
-    required this.onChatChanged,
-    required this.onKeywordChanged,
-    required this.enablePush,
-    this.busy = false,
-  });
-  final bool? chatEnabled;
-  final bool keywordEnabled;
-  final bool busy;
-  final VoidCallback onBack;
-  final Future<void> Function() enablePush;
-  final ValueChanged<bool>? onChatChanged;
-  final ValueChanged<bool> onKeywordChanged;
-  @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      _PageHeader(title: '알림 설정', onBack: onBack),
-      Expanded(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Card(
-              child: Column(
-                children: [
-                  SwitchListTile(
-                    value: chatEnabled ?? false,
-                    onChanged: busy ? null : onChatChanged,
-                    activeThumbColor: _primary,
-                    title: const Text('채팅 알림'),
-                    subtitle: Text(
-                      chatEnabled == null
-                          ? '채팅 서비스 연결 후 사용할 수 있어요.'
-                          : '새 메시지를 알려드려요.',
-                      style: const TextStyle(fontSize: 12),
+      child: Column(
+        children: [
+          _PageHeader(title: '알림 설정', onBack: onBack),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                if (!installed)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(
+                      controller.featureMessage(CompanionFeature.notifications),
                     ),
                   ),
-                  const Divider(height: 1, indent: 16, endIndent: 16),
-                  SwitchListTile(
-                    value: keywordEnabled,
-                    onChanged: busy ? null : onKeywordChanged,
-                    activeThumbColor: _primary,
-                    title: const Text('키워드 알림'),
-                    subtitle: const Text(
-                      '조건에 맞는 새 팟을 알려드려요.',
-                      style: TextStyle(fontSize: 12),
-                    ),
+                Card(
+                  child: Column(
+                    children: [
+                      SwitchListTile(
+                        title: const Text('채팅 알림'),
+                        subtitle: const Text('새 채팅 메시지를 푸시로 알려드려요.'),
+                        value: installed && preferences.chatEnabled,
+                        onChanged: !installed || busy
+                            ? null
+                            : (v) => controller.perform(
+                                () => controller.repository
+                                    .setNotificationPreferences(
+                                      NotificationPreferences(
+                                        chatEnabled: v,
+                                        rideEnabled: preferences.rideEnabled,
+                                      ),
+                                    ),
+                                feature: CompanionFeature.notifications,
+                              ),
+                      ),
+                      SwitchListTile(
+                        title: const Text('참여·운행 알림'),
+                        subtitle: const Text('참여 신청, 승인, 출발·도착 확인 등을 알려드려요.'),
+                        value: installed && preferences.rideEnabled,
+                        onChanged: !installed || busy
+                            ? null
+                            : (v) => controller.perform(
+                                () => controller.repository
+                                    .setNotificationPreferences(
+                                      NotificationPreferences(
+                                        chatEnabled: preferences.chatEnabled,
+                                        rideEnabled: v,
+                                      ),
+                                    ),
+                                feature: CompanionFeature.notifications,
+                              ),
+                      ),
+                      SwitchListTile(
+                        title: const Text('키워드 알림'),
+                        subtitle: const Text('조건에 맞는 새 팟을 알려드려요.'),
+                        value:
+                            controller.snapshot?.keywordAlertsEnabled ?? false,
+                        onChanged:
+                            busy ||
+                                !controller.featureReady(
+                                  CompanionFeature.keywords,
+                                )
+                            ? null
+                            : (v) => controller.perform(
+                                () => controller.repository.setKeywordAlerts(v),
+                                feature: CompanionFeature.keywords,
+                              ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: busy
+                      ? null
+                      : () => controller.perform(
+                          enablePush,
+                          allowUserInteraction: true,
+                          feature: installed
+                              ? CompanionFeature.notifications
+                              : CompanionFeature.keywords,
+                        ),
+                  child: const Text('이 기기에서 푸시 알림 활성화'),
+                ),
+                const SizedBox(height: 12),
+                const Text('채팅·운행 푸시를 꺼도 알림함의 기록은 확인할 수 있어요.'),
+              ],
             ),
-            const SizedBox(height: 12),
-            FilledButton(
-              onPressed: busy
-                  ? null
-                  : () {
-                enablePush();
-              },
-              child: const Text('이 기기에서 푸시 알림 활성화'),
-            ),
-            const SizedBox(height: 12),
-            const _InfoBanner(
-              icon: Icons.lock_outline,
-              text: '출발·도착 확인 알림은 운행 확인 기능 연결 후 사용할 수 있어요.',
-              color: _warning,
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
-    ],
-  );
+    );
+  }
 }
 
 class _PageHeader extends StatelessWidget {

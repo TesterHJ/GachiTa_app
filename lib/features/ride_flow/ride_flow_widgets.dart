@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../ui/gachita_theme.dart';
+import '../companion/controller.dart';
 import '../companion/models.dart';
+import '../companion/screens.dart' show ProfileAvatar, showCompanionProfile;
 import 'ride_flow_repository.dart';
 
 const rideFlowSuccess = Color(0xFF1DB36B);
@@ -50,22 +52,45 @@ Future<bool> confirmRideAction(
 }
 
 class RideFlowAvatar extends StatelessWidget {
-  const RideFlowAvatar({super.key, required this.name, this.radius = 18});
+  const RideFlowAvatar({
+    super.key,
+    required this.name,
+    this.radius = 18,
+    this.userId,
+    this.controller,
+  });
   final String name;
   final double radius;
+  final String? userId;
+  final CompanionController? controller;
   @override
-  Widget build(BuildContext context) => CircleAvatar(
-    radius: radius,
-    backgroundColor: GachiTaTheme.primaryLight,
-    child: Text(
-      name.isEmpty ? '?' : name.characters.first,
-      style: TextStyle(
-        fontSize: radius * 0.8,
-        fontWeight: FontWeight.w700,
-        color: GachiTaTheme.primary,
+  Widget build(BuildContext context) {
+    final profiles = controller;
+    final id = userId;
+    if (profiles != null && id != null) {
+      return InkWell(
+        customBorder: const CircleBorder(),
+        onTap: () => showCompanionProfile(context, profiles, id),
+        child: ProfileAvatar(
+          controller: profiles,
+          user: UserSummary(id: id, name: name),
+          radius: radius,
+        ),
+      );
+    }
+    return CircleAvatar(
+      radius: radius,
+      backgroundColor: GachiTaTheme.primaryLight,
+      child: Text(
+        name.isEmpty ? '?' : name.characters.first,
+        style: TextStyle(
+          fontSize: radius * 0.8,
+          fontWeight: FontWeight.w700,
+          color: GachiTaTheme.primary,
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class RideFlowTag extends StatelessWidget {

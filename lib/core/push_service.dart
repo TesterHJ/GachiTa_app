@@ -22,10 +22,17 @@ class PushService {
     this.repository, {
     required this.onInboxChanged,
     required this.onOpenRide,
+    this.onOpenNotice,
+    this.onForegroundNotice,
+    this.isViewingChat,
   });
   final CompanionRepository repository;
   final Future<void> Function() onInboxChanged;
   final Future<void> Function(String) onOpenRide;
+  final Future<void> Function(String id, String source)? onOpenNotice;
+  final void Function(String title, String body, String? id, String source)?
+  onForegroundNotice;
+  final bool Function(String rideId)? isViewingChat;
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   String? _token;
   bool _disposed = false;
@@ -56,9 +63,11 @@ class PushService {
         }
       }),
     );
-    _subscriptions.add(FirebaseMessaging.onMessage.listen((_) => _receive()));
     _subscriptions.add(
-      FirebaseMessaging.onMessageOpenedApp.listen((m) => _open(m)),
+      FirebaseMessaging.onMessage.listen(handleForegroundMessage),
+    );
+    _subscriptions.add(
+      FirebaseMessaging.onMessageOpenedApp.listen(handleOpenedMessage),
     );
     final settings = await FirebaseMessaging.instance.getNotificationSettings();
     if (settings.authorizationStatus == AuthorizationStatus.authorized) {
@@ -66,7 +75,7 @@ class PushService {
       if (token != null) await _register(token);
     }
     final initial = await FirebaseMessaging.instance.getInitialMessage();
-    if (initial != null && !_disposed) await _open(initial);
+    if (initial != null && !_disposed) await handleOpenedMessage(initial);
   }
 
   Future<void> _register(String token) async {
@@ -81,19 +90,39 @@ class PushService {
     lastError = null;
   }
 
-  Future<void> _receive() async {
+  Future<void> handleForegroundMessage(RemoteMessage message) async {
     if (_disposed) return;
     try {
       await onInboxChanged();
+      if (!_disposed) {
+        final rideId = message.data['ride_id'];
+        if (message.data['source'] == 'ride' &&
+            message.data['event_type'] == 'chat_message' &&
+            rideId != null &&
+            isViewingChat?.call(rideId) == true) {
+          return;
+        }
+        onForegroundNotice?.call(
+          message.notification?.title ?? '새 알림',
+          message.notification?.body ?? '알림함을 확인해 주세요.',
+          message.data['notice_id'],
+          message.data['source'] ?? 'keyword',
+        );
+      }
     } catch (_) {
       lastError = '알림함을 다시 불러와 주세요.';
     }
   }
 
-  Future<void> _open(RemoteMessage message) async {
+  Future<void> handleOpenedMessage(RemoteMessage message) async {
     if (_disposed) return;
     try {
       await onInboxChanged();
+      final noticeId = message.data['notice_id'];
+      if (noticeId != null && onOpenNotice != null && !_disposed) {
+        await onOpenNotice!(noticeId, message.data['source'] ?? 'keyword');
+        return;
+      }
       final id = message.data['ride_id'];
       if (id != null && !_disposed) await onOpenRide(id);
     } catch (_) {

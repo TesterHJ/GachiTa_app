@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show RealtimeChannel;
 import '../../core/team_features.dart';
 import '../../ui/gachita_theme.dart';
 import '../../ui/ride_pages.dart' show RidePageHeader, rideDateLabel;
+import '../companion/controller.dart';
 import 'ride_flow_repository.dart';
 import 'ride_flow_widgets.dart';
 
@@ -22,7 +23,8 @@ class RideChatPage extends StatefulWidget {
   State<RideChatPage> createState() => _RideChatPageState();
 }
 
-class _RideChatPageState extends State<RideChatPage> {
+class _RideChatPageState extends State<RideChatPage>
+    with WidgetsBindingObserver {
   final _input = TextEditingController();
   final _scroll = ScrollController();
   final _messages = <RideChatMessage>[];
@@ -34,6 +36,7 @@ class _RideChatPageState extends State<RideChatPage> {
   bool _acting = false;
   RealtimeChannel? _channel;
   Timer? _ticker;
+  bool _reportScheduled = false;
 
   RideFlowRepository get _repo => widget.repository;
   String get _rideId => widget.rideContext.ride.id;
@@ -43,20 +46,55 @@ class _RideChatPageState extends State<RideChatPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _scroll.addListener(_reportDisplayedMessages);
     _channel = _repo.subscribe(_rideId, _onRealtime);
     // Phase changes are time based (출발 시각, 10분, 3시간), so re-check periodically.
-    _ticker = Timer.periodic(const Duration(seconds: 20), (_) => _reloadState());
+    _ticker = Timer.periodic(
+      const Duration(seconds: 20),
+      (_) => _reloadState(),
+    );
     _loadAll();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
     final channel = _channel;
     if (channel != null) _repo.unsubscribe(channel);
     _input.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _reloadMessages();
+  }
+
+  void _reportDisplayedMessages() {
+    if (_reportScheduled || !mounted) return;
+    _reportScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _reportScheduled = false;
+      if (!mounted ||
+          _loading ||
+          _error != null ||
+          _messages.isEmpty ||
+          !_scroll.hasClients ||
+          _scroll.offset > 24 ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      widget.rideContext.onChatMessagesDisplayed?.call(
+        _messages
+            .map((m) => m.createdAt)
+            .reduce((a, b) => a.isAfter(b) ? a : b),
+      );
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   Future<void> _loadAll() async {
@@ -126,10 +164,14 @@ class _RideChatPageState extends State<RideChatPage> {
   void _scrollToEnd() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scroll.hasClients) return;
-      _scroll.animateTo(
-        0,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOut,
+      unawaited(
+        _scroll
+            .animateTo(
+              0,
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOut,
+            )
+            .then((_) => _reportDisplayedMessages()),
       );
     });
   }
@@ -205,7 +247,11 @@ class _RideChatPageState extends State<RideChatPage> {
       danger: true,
     );
     if (ok) {
-      await _run(() => _repo.leave(_rideId), done: '팟에서 나왔어요.', closeAfter: true);
+      await _run(
+        () => _repo.leave(_rideId),
+        done: '팟에서 나왔어요.',
+        closeAfter: true,
+      );
     }
   }
 
@@ -253,8 +299,14 @@ class _RideChatPageState extends State<RideChatPage> {
             for (final member in state.members)
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: RideFlowAvatar(name: member.name),
-                title: Text(member.id == _me ? '${member.name} (나)' : member.name),
+                leading: RideFlowAvatar(
+                  name: member.name,
+                  userId: member.id,
+                  controller: widget.rideContext.profileController,
+                ),
+                title: Text(
+                  member.id == _me ? '${member.name} (나)' : member.name,
+                ),
                 subtitle: member.isHost ? const Text('방장') : null,
                 trailing: _isHost && !member.isHost && state.changesAllowed
                     ? TextButton(
@@ -283,7 +335,9 @@ class _RideChatPageState extends State<RideChatPage> {
                           Navigator.pop(sheetContext);
                           _cancelRide();
                         },
-                  style: TextButton.styleFrom(foregroundColor: GachiTaTheme.danger),
+                  style: TextButton.styleFrom(
+                    foregroundColor: GachiTaTheme.danger,
+                  ),
                   icon: const Icon(Icons.cancel_outlined),
                   label: const Text('팟 취소하기'),
                 )
@@ -295,7 +349,9 @@ class _RideChatPageState extends State<RideChatPage> {
                           Navigator.pop(sheetContext);
                           _leave();
                         },
-                  style: TextButton.styleFrom(foregroundColor: GachiTaTheme.danger),
+                  style: TextButton.styleFrom(
+                    foregroundColor: GachiTaTheme.danger,
+                  ),
                   icon: const Icon(Icons.logout),
                   label: const Text('채팅방 나가기'),
                 ),
@@ -314,6 +370,7 @@ class _RideChatPageState extends State<RideChatPage> {
 
   @override
   Widget build(BuildContext context) {
+    _reportDisplayedMessages();
     final state = _state;
     final chatOpen =
         state != null && DateTime.now().toUtc().isBefore(state.chatExpiresAt);
@@ -355,7 +412,10 @@ class _RideChatPageState extends State<RideChatPage> {
                 Expanded(
                   child: Text(
                     _error!,
-                    style: const TextStyle(fontSize: 12, color: GachiTaTheme.danger),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: GachiTaTheme.danger,
+                    ),
                   ),
                 ),
                 TextButton(onPressed: _loadAll, child: const Text('다시 불러오기')),
@@ -396,6 +456,7 @@ class _RideChatPageState extends State<RideChatPage> {
                     return _MessageBubble(
                       message: message,
                       mine: message.senderId == _me,
+                      profileController: widget.rideContext.profileController,
                     );
                   },
                 ),
@@ -551,7 +612,12 @@ class _RideChatPageState extends State<RideChatPage> {
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Row(
               children: [
-                RideFlowAvatar(name: member.name, radius: 14),
+                RideFlowAvatar(
+                  name: member.name,
+                  userId: member.id,
+                  controller: widget.rideContext.profileController,
+                  radius: 14,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -684,7 +750,10 @@ class _SummaryCard extends StatelessWidget {
             if (s != null) ...[
               const SizedBox(height: 8),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
+                ),
                 decoration: BoxDecoration(
                   color: const Color(0xFFFFF4E5),
                   borderRadius: BorderRadius.circular(8),
@@ -692,7 +761,10 @@ class _SummaryCard extends StatelessWidget {
                 child: Text(
                   _deletionText(s),
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 11, color: Color(0xFF9A5A00)),
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFF9A5A00),
+                  ),
                 ),
               ),
               if (isHost && s.pendingCount > 0) ...[
@@ -736,7 +808,10 @@ class _FlowCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   title,
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ],
@@ -750,9 +825,14 @@ class _FlowCard extends StatelessWidget {
 }
 
 class _MessageBubble extends StatelessWidget {
-  const _MessageBubble({required this.message, required this.mine});
+  const _MessageBubble({
+    required this.message,
+    required this.mine,
+    this.profileController,
+  });
   final RideChatMessage message;
   final bool mine;
+  final CompanionController? profileController;
   @override
   Widget build(BuildContext context) {
     if (message.system) {
@@ -804,9 +884,27 @@ class _MessageBubble extends StatelessWidget {
           if (!mine)
             Padding(
               padding: const EdgeInsets.only(left: 4, bottom: 3),
-              child: Text(
-                message.senderName ?? '나간 사용자',
-                style: const TextStyle(fontSize: 12, color: GachiTaTheme.muted),
+              child: Row(
+                children: [
+                  RideFlowAvatar(
+                    name: message.senderName ?? '나간 사용자',
+                    userId: message.senderId,
+                    controller: profileController,
+                    radius: 16,
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      message.senderName ?? '나간 사용자',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: GachiTaTheme.muted,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           Row(

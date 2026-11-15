@@ -3,3 +3,7 @@ project_id = "gachita"
 [functions.dispatch-keyword-push]
 # Only a trusted scheduler may call this worker. index.ts checks x-dispatch-secret.
 verify_jwt = false
+
+[functions.dispatch-ride-push]
+# Trusted scheduler only; worker verifies x-dispatch-secret.
+verify_jwt = false

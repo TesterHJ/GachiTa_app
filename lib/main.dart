@@ -108,7 +108,7 @@ class GachiTaApp extends StatefulWidget {
   State<GachiTaApp> createState() => _GachiTaAppState();
 }
 
-class _GachiTaAppState extends State<GachiTaApp> {
+class _GachiTaAppState extends State<GachiTaApp> with WidgetsBindingObserver {
   late final CompanionController _controller;
   late final PushService _push;
   final _navigator = GlobalKey<NavigatorState>();
@@ -120,20 +120,107 @@ class _GachiTaAppState extends State<GachiTaApp> {
   bool _joining = false;
   bool _pushStarting = false;
   bool _teamBusy = false;
+  bool _openingNotice = false;
+  RideRecord? _linkedRide;
+  String? _ratingRideId;
+  Timer? _inboxTimer;
+  int _seenRideFeedVersion = 0;
+  BuildContext? _chatContext;
+  String? _displayedChatRideId;
+  DateTime? _displayedChatThrough;
+  bool _readingChatNotices = false;
+  final _readChatNoticeIds = <String>{};
   Future<void> Function(String rideId)? get _joinHandler =>
       widget.onRequestJoin ?? widget.teamFeatures.onRequestJoin;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _inboxTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (WidgetsBinding.instance.lifecycleState == null ||
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        unawaited(_controller.refreshInbox());
+      }
+    });
     _controller = CompanionController(widget.repository);
     _push = PushService(
       widget.repository,
-      onInboxChanged: _controller.refresh,
+      onInboxChanged: _controller.refreshInbox,
+      isViewingChat: _isViewingChat,
       onOpenRide: _openRideId,
+      onOpenNotice: _openNoticeId,
+      onForegroundNotice: (title, body, id, source) {
+        _messenger.currentState?.showSnackBar(
+          SnackBar(
+            content: Text('$title\n$body'),
+            action: SnackBarAction(
+              label: '보기',
+              onPressed: () {
+                if (id == null) {
+                  _goTab(2);
+                } else {
+                  unawaited(_openNoticeId(id, source));
+                }
+              },
+            ),
+          ),
+        );
+      },
     );
     _controller.addListener(_changed);
     unawaited(_initialize());
+  }
+
+  bool _isViewingChat(String rideId) =>
+      mounted && _page == _Page.chat && _rideId == rideId &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+      _chatContext?.mounted == true &&
+      ModalRoute.of(_chatContext!)?.isCurrent == true;
+
+  void _chatMessagesDisplayed(String rideId, DateTime through) {
+    if (!_isViewingChat(rideId)) return;
+    if (_displayedChatRideId != rideId || _displayedChatThrough == null ||
+        through.isAfter(_displayedChatThrough!)) {
+      _displayedChatRideId = rideId;
+      _displayedChatThrough = through;
+    }
+    unawaited(_readDisplayedChatNotices());
+  }
+
+  Future<void> _readDisplayedChatNotices() async {
+    final rideId = _displayedChatRideId;
+    final through = _displayedChatThrough;
+    if (_readingChatNotices || rideId == null || through == null ||
+        !_isViewingChat(rideId)) {
+      return;
+    }
+    // Message and its notification share the server transaction timestamp.
+    // Only acknowledge notices through messages actually rendered in this chat.
+    final notices = _controller.snapshot?.notices.where((n) =>
+      n.source == 'ride' && n.eventType == 'chat_message' &&
+      n.rideId == rideId && n.readAt == null &&
+      !n.createdAt.isAfter(through) && !_readChatNoticeIds.contains(n.id),
+    ).toList() ?? <AppNotice>[];
+    if (notices.isEmpty) return;
+    _readingChatNotices = true;
+    var changed = false;
+    try {
+      for (final notice in notices) {
+        if (!_isViewingChat(rideId)) break;
+        try {
+          await _controller.repository.readNotice(notice).timeout(const Duration(seconds: 20));
+          _readChatNoticeIds.add(notice.id);
+          changed = true;
+        } catch (_) {
+          // A later inbox refresh retries a failed acknowledgement.
+        }
+      }
+      if (mounted && changed) await _controller.refreshInbox();
+    } finally {
+      _readingChatNotices = false;
+    }
+    if (mounted && changed) unawaited(_readDisplayedChatNotices());
   }
 
   Future<void> _initialize() async {
@@ -155,9 +242,19 @@ class _GachiTaAppState extends State<GachiTaApp> {
 
   void _changed() {
     if (!mounted) return;
-    _push.moduleReady = _controller.featureReady(CompanionFeature.keywords);
+    if (_seenRideFeedVersion != _controller.rideFeedVersion) {
+      _seenRideFeedVersion = _controller.rideFeedVersion;
+      final current = _controller.snapshot?.rides.where((r) => r.id == _rideId).firstOrNull;
+      if (_page == _Page.chat && current != null) {
+        _linkedRide = current;
+      } else if (_page != _Page.chat && current?.id == _linkedRide?.id) {
+        _linkedRide = null;
+      }
+    }
+    _push.moduleReady = _controller.featureReady(CompanionFeature.keywords) || _controller.featureReady(CompanionFeature.notifications);
     if (_push.moduleReady && !_pushStarting) unawaited(_startPush());
     setState(() {});
+    unawaited(_readDisplayedChatNotices());
   }
 
   Future<void> _startPush() async {
@@ -176,6 +273,8 @@ class _GachiTaAppState extends State<GachiTaApp> {
     ..showSnackBar(SnackBar(content: Text(value)));
 
   void _go(_Page page) {
+    // F-09 inbox refresh must keep the selected conversation visible on failure.
+    if (page == _Page.chat) _linkedRide = _selectedRide;
     setState(() {
       _history.add(_page);
       _page = page;
@@ -206,21 +305,119 @@ class _GachiTaAppState extends State<GachiTaApp> {
       [_Page.home, _Page.trips, _Page.notices, _Page.my].contains(_page);
 
   void _openRide(RideRecord ride) {
+    _linkedRide = ride;
     _rideId = ride.id;
     _go(_Page.detail);
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_controller.refreshInbox());
+  }
+
   Future<void> _openRideId(String id) async {
-    await _controller.refresh();
-    if (!mounted) return;
-    final ride = _controller.snapshot?.rides
-        .where((r) => r.id == id)
-        .firstOrNull;
-    if (ride == null) {
-      _message(_controller.snapshot?.rideError ?? '이 팟은 삭제되었거나 더 이상 볼 수 없어요.');
-      return;
+    try {
+      final ride = await _controller.repository
+          .ride(id)
+          .timeout(const Duration(seconds: 20));
+      if (!mounted) return;
+      if (ride == null) {
+        _message('이 팟은 삭제되었거나 더 이상 볼 수 없어요.');
+        return;
+      }
+      _linkedRide = ride;
+      _openRide(ride);
+    } catch (_) {
+      if (mounted) _message('팟 정보를 불러오지 못했어요. 다시 시도해 주세요.');
     }
-    _openRide(ride);
+  }
+
+  Future<void> _openNoticeId(String id, String source) async {
+    try {
+      final notice = await _controller.repository
+          .notice(id, source)
+          .timeout(const Duration(seconds: 20));
+      if (!mounted) return;
+      if (notice == null) {
+        _goTab(2);
+        _message('이 알림은 삭제되었거나 더 이상 볼 수 없어요.');
+        return;
+      }
+      await _openNotice(notice);
+    } catch (_) {
+      if (mounted) _message('알림 정보를 불러오지 못했어요. 다시 시도해 주세요.');
+    }
+  }
+
+  Future<void> _openNotice(AppNotice notice) async {
+    if (_openingNotice) return;
+    _openingNotice = true;
+    try {
+      await _controller.repository
+          .readNotice(notice)
+          .timeout(const Duration(seconds: 20));
+      if (notice.target == NoticeTarget.rating) {
+        await _controller.refresh(); // F-07 needs the newly completed rating task.
+      } else {
+        await _controller.refreshInbox();
+      }
+      if (!mounted) return;
+      if (notice.expired(DateTime.now()) ||
+          notice.target == NoticeTarget.inbox) {
+        _goTab(2);
+        _message(
+          notice.expired(DateTime.now()) ? '이 알림의 확인 기간이 지났어요.' : notice.body,
+        );
+        return;
+      }
+      final ride = await _controller.repository
+          .ride(notice.rideId)
+          .timeout(const Duration(seconds: 20));
+      if (!mounted) return;
+      if (ride == null) {
+        _goTab(2);
+        _message('이 팟은 삭제되었거나 더 이상 볼 수 없어요.');
+        return;
+      }
+      final member =
+          ride.host.id == _controller.repository.userId ||
+          ride.participants.any((m) => m.user.id == _controller.repository.userId);
+      _linkedRide = ride;
+      _rideId = ride.id;
+      switch (notice.target) {
+        case NoticeTarget.applicants:
+          if (ride.host.id != _controller.repository.userId) {
+            _message('방장만 신청자 목록을 볼 수 있어요.');
+            return;
+          }
+          _go(_Page.applicants);
+        case NoticeTarget.chat:
+          if (!member ||
+              DateTime.now().toUtc().isAfter(
+                ride.departureAt.add(const Duration(hours: 12)),
+              )) {
+            _goTab(2);
+            _message('이 채팅방에는 더 이상 입장할 수 없어요.');
+            return;
+          }
+          _go(_Page.chat);
+        case NoticeTarget.rating:
+          _openRatings(ride.id);
+        case NoticeTarget.detail:
+          _go(_Page.detail);
+        case NoticeTarget.inbox:
+          _goTab(2);
+      }
+    } catch (_) {
+      if (mounted) _message('알림을 처리하지 못했어요. 다시 시도해 주세요.');
+    } finally {
+      _openingNotice = false;
+    }
+  }
+
+  void _openRatings([String? rideId]) {
+    _ratingRideId = rideId;
+    _go(_Page.rating);
   }
 
   Future<void> _requestJoin(RideRecord ride) async {
@@ -296,7 +493,7 @@ class _GachiTaAppState extends State<GachiTaApp> {
     controller: _controller,
     userId: widget.repository.userId,
     onOpenRide: _openRide,
-    onRatings: () => _go(_Page.rating),
+    onRatings: () => _openRatings(),
   )
       : GachiTaHomePage(
     controller: _controller,
@@ -307,18 +504,18 @@ class _GachiTaAppState extends State<GachiTaApp> {
     onSearchNearby: widget.teamFeatures.onSearchNearby,
   );
 
-  RideRecord? get _selectedRide => _controller.snapshot?.rides
-      .where((ride) => ride.id == _rideId)
-      .firstOrNull;
+  RideRecord? get _selectedRide =>
+      (_linkedRide?.id == _rideId ? _linkedRide : null) ??
+      _controller.snapshot?.rides.where((ride) => ride.id == _rideId).firstOrNull;
 
-  Widget _unavailableRide() => Column(
+  Widget _unavailableRide([String? message]) => Column(
     children: [
       RidePageHeader(title: '팟', onBack: _back),
       Expanded(
         child: Center(
           child: RideEmptyState(
             message:
-            _controller.snapshot?.rideError ??
+            message ?? _controller.snapshot?.rideError ??
                 _controller.error ??
                 (_controller.loading
                     ? '팟 정보를 불러오는 중이에요.'
@@ -362,7 +559,9 @@ class _GachiTaAppState extends State<GachiTaApp> {
     userId: widget.repository.userId,
     onBack: _back,
     onRefresh: _controller.refresh,
-    onRatings: () => _go(_Page.rating),
+    onRatings: () => _openRatings(),
+    profileController: _controller,
+    onChatMessagesDisplayed: (through) => _chatMessagesDisplayed(ride.id, through),
   );
 
   Future<void> _createRide(RideDraft draft) async {
@@ -413,6 +612,16 @@ class _GachiTaAppState extends State<GachiTaApp> {
   Widget _chat() {
     final ride = _selectedRide;
     if (ride == null) return _unavailableRide();
+    // F-09 terminal notices remain authoritative even when the cached ride
+    // feed is retained after a failed refresh. Transient read errors alone
+    // must not close a valid conversation.
+    final revokedByNotice = _controller.snapshot?.notices.any((notice) =>
+      notice.source == 'ride' && notice.rideId == ride.id &&
+      (notice.eventType == 'member_kicked' || notice.eventType == 'ride_cancelled'),
+    ) ?? false;
+    if (revokedByNotice) {
+      return _unavailableRide('참여가 종료되어 이 채팅방을 이용할 수 없어요.');
+    }
     final canEnter =
         ride.host.id == widget.repository.userId ||
             ride.members.any(
@@ -424,7 +633,10 @@ class _GachiTaAppState extends State<GachiTaApp> {
     final builder = widget.teamFeatures.chatBuilder;
     if (builder != null) {
       return Builder(
-        builder: (context) => builder(context, _teamContext(ride)),
+        builder: (context) {
+          _chatContext = context;
+          return builder(context, _teamContext(ride));
+        },
       );
     }
     return GachiTaChatShell(
@@ -432,7 +644,7 @@ class _GachiTaAppState extends State<GachiTaApp> {
       ride: ride,
       userId: widget.repository.userId,
       onBack: _back,
-      onRatings: () => _go(_Page.rating),
+      onRatings: () => _openRatings(),
       busy: _teamBusy,
       onBoarding: widget.teamFeatures.onConfirmBoarding == null
           ? null
@@ -504,18 +716,19 @@ class _GachiTaAppState extends State<GachiTaApp> {
       _Page.notices => GachiTaNoticesPage(
         controller: _controller,
         onOpenRide: _openRideId,
-        onRatings: () => _go(_Page.rating),
+        onOpenNotice: _openNotice,
+        onRatings: () => _openRatings(),
       ),
       _Page.my => GachiTaMyPage(
         controller: _controller,
         onKeywords: () => _go(_Page.keywords),
         onBlocks: () => _go(_Page.blocks),
         onSettings: () => _go(_Page.settings),
-        onRatings: () => _go(_Page.rating),
+        onRatings: () => _openRatings(),
         onLogout: _logout,
         onAccount: () => _go(_Page.account),
       ),
-      _Page.rating => GachiTaRatingPage(controller: _controller, onBack: _back),
+      _Page.rating => GachiTaRatingPage(controller: _controller, onBack: _back, initialRideId: _ratingRideId),
       _Page.keywords => GachiTaKeywordPage(
         controller: _controller,
         onBack: _back,
@@ -601,6 +814,8 @@ class _GachiTaAppState extends State<GachiTaApp> {
 
   @override
   void dispose() {
+    _inboxTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _push.dispose();
     _controller.removeListener(_changed);
     _controller.dispose();

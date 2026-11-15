@@ -67,6 +67,17 @@ abstract class CompanionRepository
     return (rides: rows, profiles: <String, ProfileStats>{});
   }
 
+  Future<bool> notificationsInstalled() async => false;
+  Future<NotificationPreferences> notificationPreferences() async =>
+      const NotificationPreferences();
+  Future<void> setNotificationPreferences(
+    NotificationPreferences value,
+  ) async => throw const FeatureFailure('채팅·운행 알림 연결을 준비 중이에요.');
+  Future<AppNotice?> notice(String id, String source) async => (await notices())
+      .where((n) => n.id == id && n.source == source)
+      .firstOrNull;
+  Future<void> readNotice(AppNotice notice) => markNoticeRead(notice.id);
+
   Future<FeatureSnapshot> load() async {
     UserSummary? user;
     String? accountError;
@@ -82,8 +93,17 @@ abstract class CompanionRepository
     List<UserSummary> blockRows = [];
     final featureErrors = <CompanionFeature, String>{};
     Map<String, ProfileStats> hostStats = {};
+    var installed = false;
+    var preferences = const NotificationPreferences();
     String message(Object error) =>
         error is FeatureFailure ? error.message : '연결 상태를 확인하고 다시 시도해 주세요.';
+    try {
+      installed = await notificationsInstalled().timeout(
+        const Duration(seconds: 20),
+      );
+    } catch (e) {
+      featureErrors[CompanionFeature.notifications] = message(e);
+    }
     // One module failure must not discard another module's real results.
     await Future.wait([
       (() async {
@@ -141,12 +161,19 @@ abstract class CompanionRepository
           final data = await Future.wait<Object>([
             keywords(),
             keywordAlertsEnabled(),
-            notices(),
           ]);
           keywordRows = data[0] as List<Keyword>;
           alertsEnabled = data[1] as bool;
-          noticeRows = data[2] as List<AppNotice>;
         }),
+        readFeature(
+          installed
+              ? CompanionFeature.notifications
+              : CompanionFeature.keywords,
+          () async {
+            noticeRows = await notices();
+            if (installed) preferences = await notificationPreferences();
+          },
+        ),
         readFeature(CompanionFeature.blocking, () async {
           blockRows = await blockedUsers();
         }),
@@ -167,6 +194,8 @@ abstract class CompanionRepository
       ratingTasks: tasks,
       notices: noticeRows,
       hostStats: hostStats,
+      notificationsInstalled: installed,
+      notificationPreferences: preferences,
     );
   }
 }

@@ -10,6 +10,10 @@ class CompanionController extends ChangeNotifier {
   bool loading = false;
   bool busy = false;
   String? error;
+  Future<void>? _refreshing;
+  Future<void>? _inboxRefreshing;
+  String? inboxError;
+  int rideFeedVersion = 0;
   bool _disposed = false;
   final Map<String, Future<ProfileStats>> _visibleProfiles = {};
   bool get companionReady => featureReady(CompanionFeature.profile);
@@ -34,15 +38,61 @@ class CompanionController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  Future<void> refresh() async {
-    if (loading || _disposed) return;
+  Future<void> refresh() {
+    if (_disposed) return Future.value();
+    return _refreshing ??= (() async {
+      await _inboxRefreshing;
+      await _load();
+    })().whenComplete(() => _refreshing = null);
+  }
+
+  /// F-09 polling/FCM must not reload the ride feed or clear profile caches.
+  Future<void> refreshInbox() {
+    if (_disposed) return Future.value();
+    final fullRefresh = _refreshing;
+    if (fullRefresh != null) return fullRefresh.then((_) => refreshInbox());
+    if (snapshot == null) return refresh();
+    return _inboxRefreshing ??= _loadInbox().whenComplete(
+      () => _inboxRefreshing = null,
+    );
+  }
+
+  Future<void> _loadInbox() async {
+    final owner = repository.userId;
+    try {
+      var installed = snapshot!.notificationsInstalled;
+      if (!installed) installed = await repository.notificationsInstalled();
+      final values = await Future.wait<Object>([
+        repository.notices(),
+        if (installed) repository.notificationPreferences(),
+      ]).timeout(const Duration(seconds: 20));
+      if (_disposed || owner != repository.userId || snapshot == null) return;
+      snapshot = snapshot!.withInbox(
+        notices: values[0] as List<AppNotice>,
+        preferences: installed
+            ? values[1] as NotificationPreferences
+            : snapshot!.notificationPreferences,
+        installed: installed,
+      );
+      inboxError = null;
+    } catch (e) {
+      if (!_disposed) inboxError = _message(e);
+    }
+    _emit();
+  }
+
+  Future<void> _load() async {
     loading = true;
     _visibleProfiles.clear();
     error = null;
     _emit();
     try {
       final value = await repository.load();
-      if (!_disposed) snapshot = value;
+      if (!_disposed) {
+        snapshot = value;
+        if (value.rideError == null) rideFeedVersion++;
+        inboxError = null;
+      }
     } catch (e) {
       error = _message(e);
     } finally {

@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:http/http.dart' as http;
 
 import 'models.dart';
 import 'repositories.dart';
@@ -10,8 +12,116 @@ import 'repositories.dart';
 class SupabaseCompanionRepository extends CompanionRepository {
   SupabaseCompanionRepository(this.client);
   final SupabaseClient client;
+  bool _notificationsInstalled = false;
+
+  // F-07~F-10 only: one transport retry for reads or replay-safe mutations.
+  // Ride creation, participation and boarding repositories are not changed.
+  Future<T> _retryFeature<T>(Future<T> Function() action) async {
+    final owner = userId;
+    final elapsed = Stopwatch()..start();
+    Future<T> attempt() => action().timeout(const Duration(seconds: 8));
+    try {
+      return await attempt();
+    } catch (error) {
+      if ((error is! http.ClientException && error is! TimeoutException) ||
+          elapsed.elapsed >= const Duration(seconds: 12) ||
+          userId != owner) {
+        rethrow;
+      }
+      // Only replay-safe F-07~F-10 operations use this guard. A timed-out
+      // request can still finish on the server, so non-idempotent adds stay out.
+      return attempt();
+    }
+  }
+
+  Future<T> _featureGuard<T>(Future<T> Function() action) =>
+      _guard(() => _retryFeature(action));
   @override
-  Future<bool> companionInstalled() => _guard(() async {
+  Future<bool> notificationsInstalled() async {
+    try {
+      final version = await _retryFeature(
+        () => client.rpc('notification_module_version'),
+      );
+      return _notificationsInstalled = version == 1;
+    } on PostgrestException catch (e) {
+      if (const {'PGRST202', '42883'}.contains(e.code)) {
+        return _notificationsInstalled = false;
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<NotificationPreferences> notificationPreferences() =>
+      _featureGuard(() async {
+        final row = await client.rpc('get_notification_preferences') as Map;
+        return NotificationPreferences(
+          chatEnabled: row['chat_enabled'] as bool,
+          rideEnabled: row['ride_enabled'] as bool,
+        );
+      });
+  @override
+  Future<void> setNotificationPreferences(NotificationPreferences value) =>
+      _featureGuard(() async {
+        await client.rpc(
+          'set_notification_preferences',
+          params: {
+            'p_chat_enabled': value.chatEnabled,
+            'p_ride_enabled': value.rideEnabled,
+          },
+        );
+      });
+  AppNotice _notice(Map<String, dynamic> row) => AppNotice(
+    id: row['id'] as String,
+    rideId: row['ride_id'] as String,
+    title: row['title'] as String,
+    body: row['body'] as String,
+    createdAt: _date(row['created_at'])!,
+    readAt: _date(row['read_at']),
+    source: row['source'] as String? ?? 'keyword',
+    eventType: row['event_type'] as String? ?? 'keyword_match',
+    target:
+        NoticeTarget.values.where((t) => t.name == row['target']).firstOrNull ??
+        (row['source'] == 'ride' ? NoticeTarget.inbox : NoticeTarget.detail),
+    expiresAt: _date(row['expires_at']),
+  );
+  @override
+  Future<AppNotice?> notice(String id, String source) =>
+      _featureGuard(() async {
+        if (_notificationsInstalled) {
+          final row = await client.rpc(
+            'get_notification',
+            params: {'p_notice_id': id, 'p_source': source},
+          );
+          return row == null
+              ? null
+              : _notice(Map<String, dynamic>.from(row as Map));
+        }
+        if (source != 'keyword') return null;
+        final row = await client
+            .from('keyword_notifications')
+            .select()
+            .eq('id', id)
+            .eq('user_id', userId)
+            .maybeSingle();
+        return row == null ? null : _notice(row);
+      });
+  @override
+  Future<void> readNotice(AppNotice notice) => _featureGuard(() async {
+    if (_notificationsInstalled) {
+      await client.rpc(
+        'mark_notification_read',
+        params: {'p_notice_id': notice.id, 'p_source': notice.source},
+      );
+    } else {
+      await client.rpc(
+        'mark_keyword_notice_read',
+        params: {'p_notice_id': notice.id},
+      );
+    }
+  });
+  @override
+  Future<bool> companionInstalled() => _featureGuard(() async {
     final value = await client.rpc('get_gachita_capabilities');
     if (value is! Map || value['f07_f08_f10'] is! bool) {
       throw const FeatureFailure('공통 DB 계약을 확인해 주세요.');
@@ -19,7 +129,7 @@ class SupabaseCompanionRepository extends CompanionRepository {
     return value['f07_f08_f10'] as bool;
   });
   @override
-  Future<UserSummary?> account() => _guard(() async {
+  Future<UserSummary?> account() => _featureGuard(() async {
     final row = await client
         .from('profiles')
         .select('id,display_name')
@@ -29,7 +139,7 @@ class SupabaseCompanionRepository extends CompanionRepository {
   });
   @override
   Future<Map<String, ProfileStats>> profiles(Set<String> ids) =>
-      _guard(() async {
+      _featureGuard(() async {
         if (ids.isEmpty) return {};
         final result = <String, ProfileStats>{};
         final requested = ids.toList();
@@ -117,7 +227,7 @@ class SupabaseCompanionRepository extends CompanionRepository {
   );
 
   @override
-  Future<ProfileStats> profile(String userId) => _guard(() async {
+  Future<ProfileStats> profile(String userId) => _featureGuard(() async {
     final rows = await client.rpc(
       'get_profile_summaries',
       params: {
@@ -129,7 +239,7 @@ class SupabaseCompanionRepository extends CompanionRepository {
     return _profile(Map<String, dynamic>.from(values.single as Map));
   });
   @override
-  Future<void> saveProfilePhoto(ProfilePhoto? photo) => _guard(() async {
+  Future<void> saveProfilePhoto(ProfilePhoto? photo) => _featureGuard(() async {
     ProfilePhoto? normalized;
     if (photo != null) {
       try {
@@ -269,7 +379,7 @@ class SupabaseCompanionRepository extends CompanionRepository {
   Future<List<RideRecord>> rides() =>
       _guard(() async => (await _readRideFeed()).rides);
   @override
-  Future<RideRecord?> ride(String rideId) => _guard(
+  Future<RideRecord?> ride(String rideId) => _featureGuard(
     () async => (await _readRideFeed(rideId: rideId)).rides.firstOrNull,
   );
   @override
@@ -283,7 +393,7 @@ class SupabaseCompanionRepository extends CompanionRepository {
         .toList();
   });
   @override
-  Future<List<RatingTask>> ratingTasks() => _guard(() async {
+  Future<List<RatingTask>> ratingTasks() => _featureGuard(() async {
     final rows = await client.rpc('list_rating_tasks');
     return (rows as List).map((v) {
       final t = Map<String, dynamic>.from(v as Map);
@@ -300,7 +410,7 @@ class SupabaseCompanionRepository extends CompanionRepository {
   });
   @override
   Future<void> submitRatings(String rideId, List<RatingInput> inputs) =>
-      _guard(() async {
+      _featureGuard(() async {
         await client.rpc(
           'submit_ratings',
           params: {
@@ -310,7 +420,7 @@ class SupabaseCompanionRepository extends CompanionRepository {
         );
       });
   @override
-  Future<List<Keyword>> keywords() => _guard(() async {
+  Future<List<Keyword>> keywords() => _featureGuard(() async {
     final rows = await client
         .from('user_keywords')
         .select('id,text,enabled')
@@ -327,7 +437,7 @@ class SupabaseCompanionRepository extends CompanionRepository {
         .toList();
   });
   @override
-  Future<bool> keywordAlertsEnabled() => _guard(
+  Future<bool> keywordAlertsEnabled() => _featureGuard(
     () async =>
         (await client
                 .from('notification_preferences')
@@ -342,7 +452,7 @@ class SupabaseCompanionRepository extends CompanionRepository {
     await client.rpc('add_keyword', params: {'p_text': text});
   });
   @override
-  Future<void> removeKeyword(String keywordId) => _guard(() async {
+  Future<void> removeKeyword(String keywordId) => _featureGuard(() async {
     await client
         .from('user_keywords')
         .delete()
@@ -351,7 +461,7 @@ class SupabaseCompanionRepository extends CompanionRepository {
   });
   @override
   Future<void> setKeywordEnabled(String keywordId, bool enabled) =>
-      _guard(() async {
+      _featureGuard(() async {
         final row = await client
             .from('user_keywords')
             .update({'enabled': enabled})
@@ -364,25 +474,25 @@ class SupabaseCompanionRepository extends CompanionRepository {
         }
       });
   @override
-  Future<void> setKeywordAlerts(bool enabled) => _guard(() async {
+  Future<void> setKeywordAlerts(bool enabled) => _featureGuard(() async {
     await client.from('notification_preferences').upsert({
       'user_id': userId,
       'keyword_enabled': enabled,
     });
   });
   @override
-  Future<List<UserSummary>> blockedUsers() => _guard(() async {
+  Future<List<UserSummary>> blockedUsers() => _featureGuard(() async {
     final rows = await client.rpc('list_my_blocks');
     return (rows as List)
         .map((u) => _user(Map<String, dynamic>.from(u as Map)))
         .toList();
   });
   @override
-  Future<void> block(String targetId) => _guard(() async {
+  Future<void> block(String targetId) => _featureGuard(() async {
     await client.rpc('block_user', params: {'p_target_id': targetId});
   });
   @override
-  Future<void> unblock(String targetId) => _guard(() async {
+  Future<void> unblock(String targetId) => _featureGuard(() async {
     await client
         .from('user_blocks')
         .delete()
@@ -391,7 +501,7 @@ class SupabaseCompanionRepository extends CompanionRepository {
   });
   @override
   Future<List<UserSummary>> blockedParticipants(String rideId) =>
-      _guard(() async {
+      _featureGuard(() async {
         final rows = await client.rpc(
           'blocked_ride_participants',
           params: {'p_ride_id': rideId},
@@ -401,7 +511,13 @@ class SupabaseCompanionRepository extends CompanionRepository {
             .toList();
       });
   @override
-  Future<List<AppNotice>> notices() => _guard(() async {
+  Future<List<AppNotice>> notices() => _featureGuard(() async {
+    if (_notificationsInstalled) {
+      final rows = await client.rpc('list_notifications') as List;
+      return rows
+          .map((r) => _notice(Map<String, dynamic>.from(r as Map)))
+          .toList();
+    }
     final rows = await client
         .from('keyword_notifications')
         .select()
@@ -422,18 +538,18 @@ class SupabaseCompanionRepository extends CompanionRepository {
         .toList();
   });
   @override
-  Future<void> markNoticeRead(String noticeId) => _guard(() async {
+  Future<void> markNoticeRead(String noticeId) => _featureGuard(() async {
     await client.rpc(
       'mark_keyword_notice_read',
       params: {'p_notice_id': noticeId},
     );
   });
   @override
-  Future<void> registerDeviceToken(String token) => _guard(() async {
+  Future<void> registerDeviceToken(String token) => _featureGuard(() async {
     await client.rpc('register_device_token', params: {'p_token': token});
   });
   @override
-  Future<void> removeDeviceToken(String token) => _guard(() async {
+  Future<void> removeDeviceToken(String token) => _featureGuard(() async {
     await client
         .from('device_tokens')
         .delete()
