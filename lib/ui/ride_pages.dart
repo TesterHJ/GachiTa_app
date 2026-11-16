@@ -50,9 +50,10 @@ class _RideView {
       record.departedAt != null &&
           record.endedAt == null &&
           ['recruiting', 'full'].contains(record.status);
-  bool get isMine =>
-      record.host.id == userId ||
-          record.participants.any((m) => m.user.id == userId);
+  bool get isHost => record.host.id == userId;
+  bool get isJoined =>
+      record.participants.any((m) => m.user.id == userId) && !isHost;
+  bool get isMine => isHost || isJoined;
   List<UserSummary> get participants =>
       record.participants.map((m) => m.user).toList();
   ProfileStats? get stats => controller.featureReady(CompanionFeature.profile)
@@ -853,6 +854,7 @@ class _RideCardState extends State<_RideCard> {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: Colors.grey.shade300, width: 1.2),
           boxShadow: [
             BoxShadow(
               color: Colors.black.withValues(alpha: 0.04),
@@ -1323,6 +1325,7 @@ class _RideDetailPageState extends State<_RideDetailPage> {
             const SizedBox(height: 10),
 
             Container(
+              width: double.infinity,
               padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
               decoration: BoxDecoration(
                 color: const Color(0xFFF8F9FA),
@@ -1337,10 +1340,8 @@ class _RideDetailPageState extends State<_RideDetailPage> {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 ),
               )
-                  : Wrap(
-                alignment: WrapAlignment.spaceAround,
-                spacing: 16,
-                runSpacing: 8,
+                  : Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
                   Row(
                     mainAxisSize: MainAxisSize.min,
@@ -1352,6 +1353,11 @@ class _RideDetailPageState extends State<_RideDetailPage> {
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                       ),
                     ],
+                  ),
+                  Container(
+                    height: 12,
+                    width: 1,
+                    color: Colors.grey.shade300,
                   ),
                   Row(
                     mainAxisSize: MainAxisSize.min,
@@ -1551,7 +1557,13 @@ class _RideDetailPageState extends State<_RideDetailPage> {
                 : (ride.isMine || isFull)
                 ? OutlinedButton(
               onPressed: null,
-              child: Text(ride.isMine ? '내가 개설한 팟' : '모집 완료된 팟입니다'),
+              child: Text(
+                ride.isHost
+                    ? '내가 개설한 팟'
+                    : ride.isJoined
+                    ? '내가 참여한 팟'
+                    : '모집 완료된 팟입니다',
+              ),
             )
                 : ElevatedButton(
               style: ElevatedButton.styleFrom(
@@ -2425,30 +2437,52 @@ class GachiTaTripsPage extends StatelessWidget {
   final String userId;
   final ValueChanged<RideRecord> onOpenRide;
   final VoidCallback onRatings;
+
   @override
   Widget build(BuildContext context) {
     final snapshot = controller.snapshot;
-    final rows = (snapshot?.rides ?? <RideRecord>[])
+    final now = DateTime.now();
+
+    final allUserRides = (snapshot?.rides ?? <RideRecord>[])
         .where(
           (r) =>
       r.host.id == userId ||
           r.participants.any((m) => m.user.id == userId),
     )
         .toList();
-    // 내가 참가 신청하고 방장 승인을 기다리는 팟
+
+    // 현재/진행 중인 팟 (출발 시각 전이고 완료/취소되지 않은 팟)
+    final activeRows = allUserRides.where((r) {
+      final isEnded = r.status == 'completed' || r.status == 'cancelled' || r.endedAt != null;
+      final isPastTime = r.departureAt.isBefore(now);
+      return !isEnded && !isPastTime;
+    }).toList();
+
+    // 지난 팟 (출발 시각이 지났거나 완료/취소된 팟)
+    final pastRows = allUserRides.where((r) {
+      final isEnded = r.status == 'completed' || r.status == 'cancelled' || r.endedAt != null;
+      final isPastTime = r.departureAt.isBefore(now);
+      return isEnded || isPastTime;
+    }).toList();
+
+    // 내가 참가 신청하고 승인 대기 중인 팟 (미래 팟만)
     final waiting = (snapshot?.rides ?? <RideRecord>[])
         .where(
-          (r) => r.members.any(
+          (r) =>
+      r.departureAt.isAfter(now) &&
+          r.members.any(
             (m) => m.status == 'pending' && m.user.id == userId,
           ),
         )
         .toList();
+
     return _LiveFrame(
       controller: controller,
       title: '내 팟',
       rideQuery: true,
       child: _TripsPage(
-        rides: rows.map((r) => _RideView(r, controller, userId)).toList(),
+        rides: activeRows.map((r) => _RideView(r, controller, userId)).toList(),
+        pastRides: pastRows.map((r) => _RideView(r, controller, userId)).toList(),
         waiting: waiting.map((r) => _RideView(r, controller, userId)).toList(),
         onOpenChat: (v) => onOpenRide(v.record),
         onOpenRating: onRatings,
@@ -2465,12 +2499,14 @@ class GachiTaTripsPage extends StatelessWidget {
 class _TripsPage extends StatelessWidget {
   const _TripsPage({
     required this.rides,
+    required this.pastRides,
     required this.waiting,
     required this.onOpenChat,
     required this.onOpenRating,
     required this.ratingTasks,
   });
   final List<_RideView> rides;
+  final List<_RideView> pastRides;
   final List<_RideView> waiting;
   final ValueChanged<_RideView> onOpenChat;
   final VoidCallback onOpenRating;
@@ -2534,11 +2570,252 @@ class _TripsPage extends StatelessWidget {
                   onTap: onOpenRating,
                 ),
               ),
+            const SizedBox(height: 16),
+            Center(
+              child: SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.black87,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    side: BorderSide(color: Colors.grey.shade300),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onPressed: () {
+                    showModalBottomSheet(
+                      context: context,
+                      isScrollControlled: true,
+                      backgroundColor: Colors.transparent,
+                      builder: (context) => _PastRidesBottomSheet(
+                        pastRides: pastRides,
+                        onOpenChat: onOpenChat,
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.history, size: 18, color: Colors.black54),
+                  label: Text(
+                    '지난 팟 목록 보기 (${pastRides.length})',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ],
         ),
       ),
     ],
   );
+}
+
+class _PastRidesBottomSheet extends StatefulWidget {
+  const _PastRidesBottomSheet({
+    required this.pastRides,
+    required this.onOpenChat,
+  });
+  final List<_RideView> pastRides;
+  final ValueChanged<_RideView> onOpenChat;
+
+  @override
+  State<_PastRidesBottomSheet> createState() => _PastRidesBottomSheetState();
+}
+
+class _PastRidesBottomSheetState extends State<_PastRidesBottomSheet> {
+  String _selectedFilter = '1w'; // '1w', '1m', 'custom'
+  DateTime? _customSelectedDate;
+
+  List<_RideView> get _filteredRides {
+    final now = DateTime.now();
+    return widget.pastRides.where((r) {
+      final dept = r.record.departureAt;
+      if (_selectedFilter == '1m') {
+        return dept.isAfter(now.subtract(const Duration(days: 30)));
+      } else if (_selectedFilter == 'custom' && _customSelectedDate != null) {
+        final base = DateTime(_customSelectedDate!.year, _customSelectedDate!.month, _customSelectedDate!.day);
+        final start = base.subtract(const Duration(days: 15));
+        final end = base.add(const Duration(days: 15, hours: 23, minutes: 59, seconds: 59));
+        return dept.isAfter(start.subtract(const Duration(seconds: 1))) && dept.isBefore(end);
+      }
+      // 기본값: '1w' (최근 1주일)
+      return dept.isAfter(now.subtract(const Duration(days: 7)));
+    }).toList();
+  }
+
+  Future<void> _pickCustomDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _customSelectedDate ?? now,
+      firstDate: DateTime(2020),
+      lastDate: now,
+      locale: const Locale('ko', 'KR'),
+      helpText: '기준 날짜 선택 (전후 15일 조회)',
+      cancelText: '취소',
+      confirmText: '확인',
+      builder: (context, child) {
+        return Theme(
+          data: Theme.of(context).copyWith(
+            colorScheme: Theme.of(context).colorScheme.copyWith(
+              primary: _primary,
+            ),
+          ),
+          child: child!,
+        );
+      },
+    );
+    if (picked != null) {
+      setState(() {
+        _customSelectedDate = picked;
+        _selectedFilter = 'custom';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filtered = _filteredRides;
+
+    return DraggableScrollableSheet(
+      initialChildSize: 0.75,
+      minChildSize: 0.4,
+      maxChildSize: 0.95,
+      builder: (context, scrollController) {
+        return Container(
+          decoration: const BoxDecoration(
+            color: _canvas,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          ),
+          child: Column(
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade400,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Row(
+                  children: [
+                    const Text(
+                      '지난 팟 목록',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      '(${filtered.length}개)',
+                      style: const TextStyle(fontSize: 14, color: _primary, fontWeight: FontWeight.w600),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                child: Row(
+                  children: [
+                    _buildFilterChip('1w', '최근 1주일'),
+                    const SizedBox(width: 8),
+                    _buildFilterChip('1m', '최근 1개월'),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: Text(
+                        _selectedFilter == 'custom' && _customSelectedDate != null
+                            ? '${DateFormat('M/d').format(_customSelectedDate!)} (±15일)'
+                            : '직접 선택',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: _selectedFilter == 'custom' ? Colors.white : Colors.black87,
+                          fontWeight: _selectedFilter == 'custom' ? FontWeight.bold : FontWeight.normal,
+                        ),
+                      ),
+                      selected: _selectedFilter == 'custom',
+                      selectedColor: _primary,
+                      backgroundColor: Colors.white,
+                      side: _selectedFilter == 'custom'
+                          ? BorderSide.none
+                          : BorderSide(color: Colors.grey.shade300),
+                      onSelected: (_) => _pickCustomDate(),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: filtered.isEmpty
+                    ? Center(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.history_toggle_off, size: 48, color: Colors.grey.shade400),
+                            const SizedBox(height: 12),
+                            const Text(
+                              '해당 기간에 진행된 지난 팟이 없어요.',
+                              style: TextStyle(color: Colors.grey, fontSize: 14),
+                            ),
+                          ],
+                        ),
+                      )
+                    : ListView.separated(
+                        controller: scrollController,
+                        padding: const EdgeInsets.all(16),
+                        itemCount: filtered.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 12),
+                        itemBuilder: (context, index) {
+                          final ride = filtered[index];
+                          return _RideCard(
+                            ride: ride,
+                            onTap: () {
+                              Navigator.pop(context);
+                              widget.onOpenChat(ride);
+                            },
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildFilterChip(String key, String label) {
+    final isSelected = _selectedFilter == key;
+    return ChoiceChip(
+      label: Text(
+        label,
+        style: TextStyle(
+          fontSize: 13,
+          color: isSelected ? Colors.white : Colors.black87,
+          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+        ),
+      ),
+      selected: isSelected,
+      selectedColor: _primary,
+      backgroundColor: Colors.white,
+      side: isSelected ? BorderSide.none : BorderSide(color: Colors.grey.shade300),
+      onSelected: (_) {
+        setState(() {
+          _selectedFilter = key;
+        });
+      },
+    );
+  }
 }
 
 class GachiTaChatShell extends StatelessWidget {

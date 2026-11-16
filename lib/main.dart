@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -761,6 +762,16 @@ class _GachiTaAppState extends State<GachiTaApp> with WidgetsBindingObserver {
     debugShowCheckedModeBanner: false,
     title: '같이타(GachiTa)',
     theme: GachiTaTheme.data,
+    localizationsDelegates: const [
+      GlobalMaterialLocalizations.delegate,
+      GlobalWidgetsLocalizations.delegate,
+      GlobalCupertinoLocalizations.delegate,
+    ],
+    supportedLocales: const [
+      Locale('ko', 'KR'),
+      Locale('en', 'US'),
+    ],
+    locale: const Locale('ko', 'KR'),
     home: PopScope<Object?>(
       canPop: _isRootPage,
       onPopInvokedWithResult: (didPop, _) {
