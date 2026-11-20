@@ -120,6 +120,50 @@ class SupabaseCompanionRepository extends CompanionRepository {
       );
     }
   });
+  NotificationInboxState _inboxState(dynamic value) {
+    final row = value as Map;
+    return NotificationInboxState(
+      clearedThrough: _date(row['cleared_through']),
+      dismissedKeys: Set<String>.from(
+        row['dismissed_keys'] as List? ?? const [],
+      ),
+    );
+  }
+
+  @override
+  Future<NotificationInboxState> notificationInboxState() => _featureGuard(
+    () async => _inboxState(await client.rpc('get_notification_inbox_state')),
+  );
+
+  @override
+  Future<NotificationInboxState> dismissNotice(
+    String id,
+    String source, {
+    String? ratingRideId,
+  }) => _featureGuard(
+    () async => _inboxState(
+      await client.rpc(
+        'dismiss_notification',
+        params: {
+          'p_notice_id': id,
+          'p_source': source,
+          'p_rating_ride_id': ratingRideId,
+        },
+      ),
+    ),
+  );
+
+  @override
+  Future<NotificationInboxState> clearNotices(DateTime through) =>
+      _featureGuard(
+        () async => _inboxState(
+          await client.rpc(
+            'clear_notifications',
+            params: {'p_through': through.toUtc().toIso8601String()},
+          ),
+        ),
+      );
+
   @override
   Future<bool> companionInstalled() => _featureGuard(() async {
     final value = await client.rpc('get_gachita_capabilities');

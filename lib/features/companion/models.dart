@@ -209,6 +209,32 @@ class NotificationPreferences {
 
 enum NoticeTarget { detail, applicants, chat, rating, inbox }
 
+class NotificationInboxState {
+  const NotificationInboxState({
+    this.clearedThrough,
+    this.dismissedKeys = const {},
+  });
+  final DateTime? clearedThrough;
+  final Set<String> dismissedKeys;
+
+  bool visible(String id, String source, DateTime createdAt) =>
+      (clearedThrough == null || createdAt.isAfter(clearedThrough!)) &&
+      !dismissedKeys.contains('$source:$id');
+
+  // A poll that started before a deletion must not restore a dismissed card.
+  NotificationInboxState merge(NotificationInboxState other) {
+    final left = clearedThrough, right = other.clearedThrough;
+    return NotificationInboxState(
+      clearedThrough: left == null
+          ? right
+          : right == null || left.isAfter(right)
+          ? left
+          : right,
+      dismissedKeys: {...dismissedKeys, ...other.dismissedKeys},
+    );
+  }
+}
+
 class AppNotice {
   const AppNotice({
     required this.id,
@@ -260,6 +286,7 @@ class FeatureSnapshot {
     this.hostStats = const {},
     this.notificationsInstalled = false,
     this.notificationPreferences = const NotificationPreferences(),
+    this.inboxState = const NotificationInboxState(),
   });
   final UserSummary? account;
   final String? accountError;
@@ -271,6 +298,7 @@ class FeatureSnapshot {
   bool get companionReady => companionStatus == CompanionStatus.ready;
   final bool notificationsInstalled;
   final NotificationPreferences notificationPreferences;
+  final NotificationInboxState inboxState;
   bool featureReady(CompanionFeature feature) =>
       companionReady &&
       (feature != CompanionFeature.notifications || notificationsInstalled) &&
@@ -294,6 +322,8 @@ class FeatureSnapshot {
     required List<AppNotice> notices,
     required NotificationPreferences preferences,
     required bool installed,
+    NotificationInboxState? inboxState,
+    bool clearInboxError = true,
   }) => FeatureSnapshot(
     account: account,
     accountError: accountError,
@@ -306,12 +336,15 @@ class FeatureSnapshot {
     companionStatus: companionStatus,
     companionError: companionError,
     featureErrors: Map.of(featureErrors)
-      ..remove(CompanionFeature.notifications),
+      ..removeWhere(
+        (key, _) => clearInboxError && key == CompanionFeature.notifications,
+      ),
     ratingTasks: ratingTasks,
     notices: notices,
     hostStats: hostStats,
     notificationsInstalled: installed,
     notificationPreferences: preferences,
+    inboxState: inboxState ?? this.inboxState,
   );
 
   Set<String> get blockedIds => blockedUsers.map((u) => u.id).toSet();

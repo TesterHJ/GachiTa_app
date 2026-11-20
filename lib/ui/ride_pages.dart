@@ -79,13 +79,21 @@ class _RideView {
 
 class _NoticeView {
   const _NoticeView({
+    required this.id,
+    required this.source,
+    required this.createdAt,
     required this.title,
     required this.message,
+    required this.onDismiss,
     this.isRating = false,
     this.onOpen,
     this.unread = false,
   });
   final String title, message;
+  final String id, source;
+  final DateTime createdAt;
+  final Future<bool> Function()? onDismiss;
+  String get key => '$source:$id';
   final bool isRating;
   final bool unread;
   final VoidCallback? onOpen;
@@ -3377,7 +3385,27 @@ class GachiTaMyPage extends StatelessWidget {
       title: 'MY',
       child: _MyPage(
         controller: controller,
-        onLogout: onLogout,
+        onLogout: () async {
+          final confirmed = await showDialog<bool>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              title: const Text('로그아웃할까요?'),
+              content: const Text('로그아웃하면 로그인 화면으로 이동합니다.'),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: const Text('취소'),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(foregroundColor: _danger),
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: const Text('로그아웃'),
+                ),
+              ],
+            ),
+          );
+          if (confirmed == true && context.mounted) await onLogout();
+        },
         account: s?.account,
         stats: controller.featureReady(CompanionFeature.profile)
             ? s?.profile
@@ -3920,8 +3948,14 @@ class GachiTaNoticesPage extends StatelessWidget {
   final VoidCallback onRatings;
   final Future<void> Function(AppNotice)? onOpenNotice;
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: controller,
+    builder: (context, _) => _buildInbox(context),
+  );
+
+  Widget _buildInbox(BuildContext context) {
     final s = controller.snapshot;
+    final canChange = !controller.inboxBusy && !controller.busy && !controller.loading;
     final notices = <_NoticeView>[
       if (controller.featureReady(CompanionFeature.profile))
         for (final task in s!.ratingTasks.where(
@@ -3929,28 +3963,44 @@ class GachiTaNoticesPage extends StatelessWidget {
                   !s.notices.any((n) => n.eventType == 'ride_ended' && n.rideId == t.ride.id),
         ))
           _NoticeView(
+            id: task.ride.id,
+            source: 'rating',
+            createdAt: task.ride.endedAt!,
             title: '함께 탄 사람을 평가해 주세요',
             message:
             '${rideDateLabel(task.ride.departureAt)} · ${task.ride.from} → ${task.ride.to}',
             isRating: true,
+            onDismiss: canChange
+                ? () => controller.dismissNotice(task.ride.id, 'rating') : null,
           ),
       for (final notice in s?.notices ?? <AppNotice>[])
         _NoticeView(
+          id: notice.id,
+          source: notice.source,
+          createdAt: notice.createdAt,
           title: notice.title,
           message: notice.body,
           unread: notice.readAt == null,
-          onOpen: controller.busy || controller.loading
+          onDismiss: canChange ? () => controller.dismissNotice(
+            notice.id, notice.source,
+            ratingRideId: notice.target == NoticeTarget.rating ? notice.rideId : null,
+          ) : null,
+          onOpen: !canChange
               ? null
               : () async {
             if (onOpenNotice != null) { await onOpenNotice!(notice); return; }
             final success = await controller.perform(
-                  () => controller.repository.markNoticeRead(notice.id),
+                  () => controller.repository.readNotice(notice),
               feature: s?.notificationsInstalled == true ? CompanionFeature.notifications : CompanionFeature.keywords,
             );
             if (success) await onOpenRide(notice.rideId);
           },
         ),
-    ];
+    ].where((n) => s?.inboxState.visible(n.id, n.source, n.createdAt) ?? true).toList()
+      ..sort((a, b) {
+        final time = b.createdAt.compareTo(a.createdAt);
+        return time == 0 ? a.key.compareTo(b.key) : time;
+      });
     return _LiveFrame(
       controller: controller,
       title: '알림',
@@ -3960,26 +4010,210 @@ class GachiTaNoticesPage extends StatelessWidget {
         onOpenRating: onRatings,
         error: controller.inboxError,
         onRetry: controller.refreshInbox,
+        busy: controller.inboxBusy,
+        onClear: canChange && notices.isNotEmpty
+            ? () => controller.clearNotices(notices.first.createdAt) : null,
       ),
     );
   }
 }
 
+class _FadingNoticeDismissible extends StatefulWidget {
+  const _FadingNoticeDismissible({
+    super.key,
+    required this.noticeKey,
+    required this.onDismiss,
+    required this.child,
+  });
+
+  final String noticeKey;
+  final Future<bool> Function()? onDismiss;
+  final Widget child;
+
+  @override
+  State<_FadingNoticeDismissible> createState() => _FadingNoticeDismissibleState();
+}
+
+class _FadingNoticeDismissibleState extends State<_FadingNoticeDismissible> {
+  double _progress = 0;
+
+  @override
+  Widget build(BuildContext context) => Dismissible(
+    key: ValueKey('swipe:${widget.noticeKey}'),
+    direction: widget.onDismiss == null
+        ? DismissDirection.none
+        : DismissDirection.endToStart,
+    onUpdate: (details) {
+      if (_progress != details.progress) {
+        setState(() => _progress = details.progress);
+      }
+    },
+    confirmDismiss: (_) async {
+      await widget.onDismiss?.call();
+      // Successful deletions leave the list; failed ones slide and fade back in.
+      return false;
+    },
+    child: Opacity(opacity: 1 - _progress, child: widget.child),
+  );
+}
+
 class _NotificationsPage extends StatelessWidget {
-  const _NotificationsPage({required this.notices, required this.onOpenRating, this.error, this.onRetry});
+  const _NotificationsPage({
+    required this.notices,
+    required this.onOpenRating,
+    this.error,
+    this.onRetry,
+    this.onClear,
+    this.busy = false,
+  });
   final List<_NoticeView> notices;
   final VoidCallback onOpenRating;
   final String? error;
   final VoidCallback? onRetry;
+  final Future<bool> Function()? onClear;
+  final bool busy;
+
+  Future<void> _clear(BuildContext context) async {
+    final clear = onClear;
+    if (clear == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('알림을 모두 삭제할까요?'),
+        content: const Text('현재 알림을 계정의 모든 기기에서 삭제합니다. 새로 도착하는 알림은 계속 받을 수 있어요.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('취소'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: _danger),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('전체 삭제'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && context.mounted) await clear();
+  }
+
+  String _dateLabel(DateTime value) {
+    final date = value.toLocal();
+    final now = DateTime.now();
+    final day = DateTime(date.year, date.month, date.day);
+    if (day == DateTime(now.year, now.month, now.day)) return '오늘';
+    if (day == DateTime(now.year, now.month, now.day - 1)) return '어제';
+    return DateFormat('yyyy년 M월 d일(E)', 'ko').format(date);
+  }
+
+  bool _sameDay(DateTime a, DateTime b) {
+    final left = a.toLocal(), right = b.toLocal();
+    return left.year == right.year && left.month == right.month && left.day == right.day;
+  }
+
+  Widget _card(BuildContext context, _NoticeView notice) => _FadingNoticeDismissible(
+    key: ValueKey(notice.key),
+    noticeKey: notice.key,
+    onDismiss: notice.onDismiss,
+    child: Card(
+      margin: const EdgeInsets.only(bottom: 9),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: busy ? null : notice.isRating ? onOpenRating : notice.onOpen,
+        child: Stack(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 16, 14, 12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  CircleAvatar(
+                    backgroundColor: notice.isRating ? const Color(0xFFFFF4E5) : _primaryLight,
+                    child: Icon(notice.isRating ? Icons.star_rounded : Icons.notifications_active_outlined,
+                      color: notice.isRating ? _taxi : _primary),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(right: 14),
+                          child: Text(notice.title,
+                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(notice.message, style: const TextStyle(fontSize: 12, color: _muted)),
+                        const SizedBox(height: 10),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: Text(DateFormat('a h:mm', 'ko').format(notice.createdAt.toLocal()),
+                            style: const TextStyle(fontSize: 11, color: _muted)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (notice.unread)
+              Positioned(
+                top: 12, right: 12,
+                child: Semantics(
+                  label: '읽지 않은 알림',
+                  child: Container(
+                    key: ValueKey('unread:${notice.key}'),
+                    width: 8, height: 8,
+                    decoration: const BoxDecoration(color: _warning, shape: BoxShape.circle),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => Column(
     children: [
-      const _PageHeader(title: '알림'),
+      _PageHeader(
+        title: '알림',
+        trailing: PopupMenuButton<String>(
+          tooltip: '알림 메뉴',
+          icon: const Icon(Icons.more_vert_rounded, color: _muted),
+          position: PopupMenuPosition.under,
+          offset: const Offset(0, 6),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: const BorderSide(color: _line),
+          ),
+          onSelected: (value) {
+            if (value == 'clear') _clear(context);
+          },
+          itemBuilder: (_) => [
+            PopupMenuItem<String>(
+              value: 'clear',
+              enabled: onClear != null,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.delete_outline_rounded, size: 20,
+                    color: onClear == null ? _subtle : _muted),
+                  const SizedBox(width: 10),
+                  const Text('알림 전체 삭제', style: TextStyle(fontSize: 14)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      if (busy) const LinearProgressIndicator(minHeight: 2),
       if (error != null)
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(children: [
-            const Expanded(child: Text('알림을 갱신하지 못했어요. 이전 알림을 표시하고 있어요.')),
+            Expanded(child: Text(error!, style: const TextStyle(fontSize: 12))),
             TextButton(onPressed: onRetry, child: const Text('다시 불러오기')),
           ]),
         ),
@@ -3992,36 +4226,19 @@ class _NotificationsPage extends StatelessWidget {
                 height: 180,
                 child: _EmptyPage(message: '아직 도착한 알림이 없어요.'),
               ),
-            for (final notice in notices)
-              Card(
-                margin: const EdgeInsets.only(bottom: 9),
-                child: ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor: notice.isRating
-                        ? const Color(0xFFFFF4E5)
-                        : _primaryLight,
-                    child: Icon(
-                      notice.isRating
-                          ? Icons.star_rounded
-                          : Icons.notifications_active_outlined,
-                      color: notice.isRating ? _taxi : _primary,
-                    ),
-                  ),
-                  title: Text(
-                    notice.title,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  subtitle: Text(
-                    notice.message,
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  trailing: notice.unread ? const Badge(label: Text('새 알림'), child: Icon(Icons.chevron_right)) : const Icon(Icons.chevron_right),
-                  onTap: notice.isRating ? onOpenRating : notice.onOpen,
+            for (var index = 0; index < notices.length; index++) ...[
+              if (index == 0 || !_sameDay(notices[index - 1].createdAt, notices[index].createdAt))
+                Padding(
+                  padding: EdgeInsets.only(top: index == 0 ? 0 : 14, bottom: 10),
+                  child: Row(children: [
+                    Text(_dateLabel(notices[index].createdAt),
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _muted)),
+                    const SizedBox(width: 10),
+                    const Expanded(child: Divider(height: 1)),
+                  ]),
                 ),
-              ),
+              _card(context, notices[index]),
+            ],
           ],
         ),
       ),
@@ -4145,9 +4362,10 @@ class GachiTaSettingsPage extends StatelessWidget {
 }
 
 class _PageHeader extends StatelessWidget {
-  const _PageHeader({required this.title, this.onBack});
+  const _PageHeader({required this.title, this.onBack, this.trailing});
   final String title;
   final VoidCallback? onBack;
+  final Widget? trailing;
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(8, 6, 20, 8),
@@ -4166,6 +4384,7 @@ class _PageHeader extends StatelessWidget {
             ),
           ),
         ),
+        ?trailing,
       ],
     ),
   );

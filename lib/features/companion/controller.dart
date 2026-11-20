@@ -13,8 +13,10 @@ class CompanionController extends ChangeNotifier {
   Future<void>? _refreshing;
   Future<void>? _inboxRefreshing;
   String? inboxError;
+  bool inboxBusy = false;
   int rideFeedVersion = 0;
   bool _disposed = false;
+  String? _snapshotOwner;
   final Map<String, Future<ProfileStats>> _visibleProfiles = {};
   bool get companionReady => featureReady(CompanionFeature.profile);
   bool featureReady(CompanionFeature feature) =>
@@ -49,9 +51,13 @@ class CompanionController extends ChangeNotifier {
   /// F-09 polling/FCM must not reload the ride feed or clear profile caches.
   Future<void> refreshInbox() {
     if (_disposed) return Future.value();
+    if (inboxBusy) return Future.value();
     final fullRefresh = _refreshing;
     if (fullRefresh != null) return fullRefresh.then((_) => refreshInbox());
-    if (snapshot == null) return refresh();
+    if (snapshot == null ||
+        (_snapshotOwner != null && _snapshotOwner != repository.userId)) {
+      return refresh();
+    }
     return _inboxRefreshing ??= _loadInbox().whenComplete(
       () => _inboxRefreshing = null,
     );
@@ -64,15 +70,19 @@ class CompanionController extends ChangeNotifier {
       if (!installed) installed = await repository.notificationsInstalled();
       final values = await Future.wait<Object>([
         repository.notices(),
+        repository.notificationInboxState(),
         if (installed) repository.notificationPreferences(),
       ]).timeout(const Duration(seconds: 20));
       if (_disposed || owner != repository.userId || snapshot == null) return;
       snapshot = snapshot!.withInbox(
         notices: values[0] as List<AppNotice>,
         preferences: installed
-            ? values[1] as NotificationPreferences
+            ? values[2] as NotificationPreferences
             : snapshot!.notificationPreferences,
         installed: installed,
+        inboxState: snapshot!.inboxState.merge(
+          values[1] as NotificationInboxState,
+        ),
       );
       inboxError = null;
     } catch (e) {
@@ -82,14 +92,26 @@ class CompanionController extends ChangeNotifier {
   }
 
   Future<void> _load() async {
+    final owner = repository.userId;
     loading = true;
     _visibleProfiles.clear();
     error = null;
     _emit();
     try {
       final value = await repository.load();
-      if (!_disposed) {
-        snapshot = value;
+      if (!_disposed && owner == repository.userId) {
+        snapshot = value.withInbox(
+          notices: value.notices,
+          preferences: value.notificationPreferences,
+          installed: value.notificationsInstalled,
+          inboxState: value.inboxState.merge(
+            _snapshotOwner == owner
+                ? snapshot?.inboxState ?? const NotificationInboxState()
+                : const NotificationInboxState(),
+          ),
+          clearInboxError: false,
+        );
+        _snapshotOwner = owner;
         if (value.rideError == null) rideFeedVersion++;
         inboxError = null;
       }
@@ -136,6 +158,54 @@ class CompanionController extends ChangeNotifier {
       _emit();
     }
     return committed;
+  }
+
+  Future<bool> dismissNotice(
+    String id,
+    String source, {
+    String? ratingRideId,
+  }) => _changeInbox(
+    () => repository.dismissNotice(id, source, ratingRideId: ratingRideId),
+  );
+
+  Future<bool> clearNotices(DateTime through) =>
+      _changeInbox(() => repository.clearNotices(through));
+
+  Future<bool> _changeInbox(
+    Future<NotificationInboxState> Function() action,
+  ) async {
+    if (_disposed || inboxBusy || busy || loading || snapshot == null) {
+      return false;
+    }
+    final owner = repository.userId;
+    if (_snapshotOwner != null && _snapshotOwner != owner) return false;
+    inboxBusy = true;
+    _emit();
+    try {
+      await _inboxRefreshing;
+      if (_disposed || owner != repository.userId) return false;
+      final state = await action().timeout(const Duration(seconds: 20));
+      if (_disposed || owner != repository.userId || snapshot == null) {
+        return false;
+      }
+      snapshot = snapshot!.withInbox(
+        notices: snapshot!.notices,
+        preferences: snapshot!.notificationPreferences,
+        installed: snapshot!.notificationsInstalled,
+        inboxState: snapshot!.inboxState.merge(state),
+        clearInboxError: false,
+      );
+      inboxError = null;
+      return true;
+    } catch (_) {
+      if (!_disposed && owner == repository.userId) {
+        inboxError = '알림을 삭제하지 못했어요. 연결 상태를 확인하고 다시 시도해 주세요.';
+      }
+      return false;
+    } finally {
+      inboxBusy = false;
+      _emit();
+    }
   }
 
   String _message(Object error) => error is FeatureFailure

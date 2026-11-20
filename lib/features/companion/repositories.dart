@@ -77,6 +77,15 @@ abstract class CompanionRepository
       .where((n) => n.id == id && n.source == source)
       .firstOrNull;
   Future<void> readNotice(AppNotice notice) => markNoticeRead(notice.id);
+  Future<NotificationInboxState> notificationInboxState() async =>
+      const NotificationInboxState();
+  Future<NotificationInboxState> dismissNotice(
+    String id,
+    String source, {
+    String? ratingRideId,
+  }) async => throw const FeatureFailure('알림 삭제 기능을 준비 중이에요.');
+  Future<NotificationInboxState> clearNotices(DateTime through) async =>
+      throw const FeatureFailure('알림 삭제 기능을 준비 중이에요.');
 
   Future<FeatureSnapshot> load() async {
     UserSummary? user;
@@ -90,6 +99,7 @@ abstract class CompanionRepository
     List<Keyword> keywordRows = [];
     bool alertsEnabled = false;
     List<AppNotice> noticeRows = [];
+    var inboxState = const NotificationInboxState();
     List<UserSummary> blockRows = [];
     final featureErrors = <CompanionFeature, String>{};
     Map<String, ProfileStats> hostStats = {};
@@ -171,6 +181,7 @@ abstract class CompanionRepository
               : CompanionFeature.keywords,
           () async {
             noticeRows = await notices();
+            inboxState = await notificationInboxState();
             if (installed) preferences = await notificationPreferences();
           },
         ),
@@ -196,6 +207,7 @@ abstract class CompanionRepository
       hostStats: hostStats,
       notificationsInstalled: installed,
       notificationPreferences: preferences,
+      inboxState: inboxState,
     );
   }
 }
