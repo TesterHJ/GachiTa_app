@@ -4174,7 +4174,10 @@ class _NotificationsPage extends StatelessWidget {
                             style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
                         ),
                         const SizedBox(height: 5),
-                        Text(notice.message, style: const TextStyle(fontSize: 12, color: _muted)),
+                        Text(
+                          notice.message.replaceAll(RegExp(r'\.[ \t]+(?=\S)'), '.\n'),
+                          style: const TextStyle(fontSize: 12, color: _muted),
+                        ),
                         const SizedBox(height: 10),
                         Align(
                           alignment: Alignment.centerRight,
