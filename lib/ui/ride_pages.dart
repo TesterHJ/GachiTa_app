@@ -1491,31 +1491,60 @@ class _RideDetailPageState extends State<_RideDetailPage> {
                       Icon(Icons.payments_outlined, color: _primary, size: 20),
                       SizedBox(width: 8),
                       Text(
-                        '현재 인원 기준 요금 분담 안내',
+                        '요금 분담 안내',
                         style: TextStyle(color: _primary, fontWeight: FontWeight.bold, fontSize: 15),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('1인당 예상 금액', style: TextStyle(color: Colors.black87, fontSize: 14)),
+                      const Text(
+                        '전체 예상 요금',
+                        style: TextStyle(color: Colors.black87, fontSize: 14),
+                      ),
                       const SizedBox(width: 12),
-                      Expanded(child: Text(
-                        calculatedPerPersonFare > 0
-                            ? '약 ${NumberFormat('#,###').format(calculatedPerPersonFare)}원'
-                            : '예상 요금 불러오는 중...',
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: _primary,
+                      Expanded(
+                        child: Text(
+                          totalFare > 0
+                              ? '약 ${NumberFormat('#,###').format(totalFare)}원'
+                              : '예상 요금 불러오는 중...',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.grey.shade800,
+                          ),
+                          textAlign: TextAlign.end,
                         ),
-                        textAlign: TextAlign.end,
-                      )),
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        '1인당 예상 금액',
+                        style: TextStyle(color: Colors.black87, fontSize: 14, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          calculatedPerPersonFare > 0
+                              ? '약 ${NumberFormat('#,###').format(calculatedPerPersonFare)}원'
+                              : '예상 요금 불러오는 중...',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: _primary,
+                          ),
+                          textAlign: TextAlign.end,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
                   const Text(
                     '참고용 금액이며, 실제 결제는 각자 진행합니다',
                     style: TextStyle(color: Colors.grey, fontSize: 11),
@@ -2459,25 +2488,27 @@ class GachiTaTripsPage extends StatelessWidget {
     )
         .toList();
 
-    // 현재/진행 중인 팟 (출발 시각 전이고 완료/취소되지 않은 팟)
+    // 현재/진행 중인 팟 (출발 후 1시간 동안 유지, 완료/취소되지 않은 팟)
     final activeRows = allUserRides.where((r) {
       final isEnded = r.status == 'completed' || r.status == 'cancelled' || r.endedAt != null;
-      final isPastTime = r.departureAt.isBefore(now);
+      final isPastTime = now.isAfter(r.departureAt.add(const Duration(hours: 1)));
       return !isEnded && !isPastTime;
-    }).toList();
+    }).toList()
+      ..sort((a, b) => a.departureAt.compareTo(b.departureAt));
 
-    // 지난 팟 (출발 시각이 지났거나 완료/취소된 팟)
+    // 지난 팟 (출발 후 1시간이 지났거나 완료/취소된 팟)
     final pastRows = allUserRides.where((r) {
       final isEnded = r.status == 'completed' || r.status == 'cancelled' || r.endedAt != null;
-      final isPastTime = r.departureAt.isBefore(now);
+      final isPastTime = now.isAfter(r.departureAt.add(const Duration(hours: 1)));
       return isEnded || isPastTime;
-    }).toList();
+    }).toList()
+      ..sort((a, b) => b.departureAt.compareTo(a.departureAt));
 
-    // 내가 참가 신청하고 승인 대기 중인 팟 (미래 팟만)
+    // 내가 참가 신청하고 승인 대기 중인 팟 (출발 후 1시간 이내까지)
     final waiting = (snapshot?.rides ?? <RideRecord>[])
         .where(
           (r) =>
-      r.departureAt.isAfter(now) &&
+      r.departureAt.add(const Duration(hours: 1)).isAfter(now) &&
           r.members.any(
             (m) => m.status == 'pending' && m.user.id == userId,
           ),
