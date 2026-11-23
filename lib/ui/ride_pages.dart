@@ -128,7 +128,7 @@ class RideEmptyState extends StatelessWidget {
           padding: const EdgeInsets.all(16),
           child: Text(detail!, textAlign: TextAlign.center),
         ),
-      if (action != null) action!,
+      ?action,
     ],
   );
 }
@@ -840,6 +840,7 @@ class _RideCardState extends State<_RideCard> {
           startLng: fromSpot.longitude,
           endLat: toSpot.latitude,
           endLng: toSpot.longitude,
+          departureAt: widget.ride.record.departureAt,
         );
         if (mounted && info != null && info.taxiFare > 0 && widget.ride.capacity > 0) {
           final perPerson = (info.taxiFare / widget.ride.capacity).round();
@@ -1062,8 +1063,6 @@ class _RideDetailPage extends StatefulWidget {
 }
 
 class _RideDetailPageState extends State<_RideDetailPage> {
-  SpotItem? _fromSpot;
-  SpotItem? _toSpot;
   RouteInfo? _routeInfo;
   Uint8List? _mapBytes;
   bool _isLoadingRoute = true;
@@ -1098,6 +1097,7 @@ class _RideDetailPageState extends State<_RideDetailPage> {
           startLng: fromSpot.longitude,
           endLat: toSpot.latitude,
           endLng: toSpot.longitude,
+          departureAt: widget.ride.record.departureAt,
         );
 
         mapBytes = await KakaoNaviService.fetchStaticMapBytes(
@@ -1110,8 +1110,6 @@ class _RideDetailPageState extends State<_RideDetailPage> {
       }
       if (mounted) {
         setState(() {
-          _fromSpot = fromSpot;
-          _toSpot = toSpot;
           _routeInfo = route;
           _mapBytes = mapBytes;
           _isLoadingRoute = false;
@@ -1752,6 +1750,18 @@ class _CreateRidePageState extends State<_CreateRidePage> {
       return;
     }
 
+    DateTime? departureAt;
+    if (_selectedTime != null) {
+      final parts = _selectedTime!.split(':');
+      departureAt = DateTime(
+        _selectedDate.year,
+        _selectedDate.month,
+        _selectedDate.day,
+        int.parse(parts[0]),
+        int.parse(parts[1]),
+      );
+    }
+
     setState(() => _isCalculatingFare = true);
     try {
       final route = await KakaoNaviService.getDirections(
@@ -1759,6 +1769,7 @@ class _CreateRidePageState extends State<_CreateRidePage> {
         startLng: _departureSpot!.longitude,
         endLat: _arrivalSpot!.latitude,
         endLng: _arrivalSpot!.longitude,
+        departureAt: departureAt,
       );
       if (mounted) {
         setState(() {
@@ -3228,7 +3239,7 @@ class _RatingPage extends StatelessWidget {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
             children: [
-              if (selector != null) selector!,
+              ?selector,
               Text(
                 heading,
                 style: const TextStyle(

@@ -33,7 +33,7 @@ class SpotItem {
 class RouteInfo {
   final int distanceMeters;       // 총 거리 (미터)
   final int durationSeconds;      // 소요 시간 (초)
-  final int taxiFare;             // 카카오 산출 예상 택시비 (원)
+  final int taxiFare;             // 대형 택시 산출 예상 택시비 (원)
   final List<List<double>> path;  // [[위도, 경도], [위도, 경도]...] 경로 점들
 
   const RouteInfo({
@@ -62,11 +62,7 @@ class RouteInfo {
 }
 
 class KakaoNaviService {
-  // config/development.json의 KAKAO_REST_API_KEY를 읽어옵니다.
-  static const String kakaoRestApiKey = String.fromEnvironment(
-    'KAKAO_REST_API_KEY',
-    defaultValue: 'YOUR_KAKAO_REST_API_KEY',
-  );
+  static const String kakaoRestApiKey = String.fromEnvironment('KAKAO_REST_API_KEY');
 
   static const List<SpotItem> fallbackSpots = [
     SpotItem(
@@ -101,12 +97,12 @@ class KakaoNaviService {
       id: '5',
       name: '신연수동',
       category: '시내',
-      latitude: 36.987387,
-      longitude: 127.928391,
+      latitude: 36.982538,
+      longitude: 127.939703,
     ),
   ];
 
-  /// 데이터베이스 요청 없이 내장 거점 목록을 즉시 반환합니다.
+  /// 데이터베이스 요청 없이 내장 거점 목록을 즉시 반환
   static Future<List<SpotItem>> fetchSpots() async {
     return fallbackSpots;
   }
@@ -134,12 +130,68 @@ class KakaoNaviService {
     return 10;                      // 장거리
   }
 
-  /// 1. 카카오 길찾기 API (거리, 소요시간, 예상 택시비, 경로 좌표)
+  /// 좌표를 기반으로 가장 가까운 실제 도로로 맵 매칭을 자동으로 수행한 후 주행 경로와 거리 계산
+  /// 중형 택시 운임 조정 기준 요금 계산 (2023.08.21 개정 충주시 중형택시 + 복합할증 60% 적용)
+  /// - 기본운임: 1.8km(1,800m)까지 4,000원
+  /// - 거리운임: 127m당 100원 (동↔읍면 1.8km 초과 시 +60% 복합할증 ➔ 127m당 160원)
+  /// - 시간운임: 15km/h 이하 주행 시 32초당 100원 (+60% 복합할증 ➔ 32초당 160원)
+  /// - 심야할증: 22:00~23:00 (20%), 23:00~02:00 (40%), 02:00~04:00 (20%)
+  static int calculateMediumTaxiFare({
+    required int distanceMeters,
+    required int durationSeconds,
+    DateTime? departureAt,
+    bool isTownToDong = true, // 교통대(대소원면 - 읍면) ↔ 시내(동지역) 노선 복합할증 적용
+  }) {
+    if (distanceMeters <= 0) return 0;
+
+    // 1) 기본운임 (1.8km까지 4,000원)
+    const int baseDistance = 1800;
+    const int baseFare = 4000;
+
+    // 복합할증 60% 배수 (동↔읍면 이동 시 1.6배)
+    final double complexSurchargeRatio = isTownToDong ? 1.60 : 1.0;
+
+    int distanceFare = 0;
+    if (distanceMeters > baseDistance) {
+      final extraMeters = distanceMeters - baseDistance;
+      final units = (extraMeters / 127).ceil();
+      distanceFare = (units * 100 * complexSurchargeRatio).round();
+    }
+
+    // 2) 시간운임 (평균속도 15km/h 이하 정체 시 32초당 100원 × 복합할증 1.6)
+    int timeFare = 0;
+    if (durationSeconds > 0 && distanceMeters > 0) {
+      final speedKmH = (distanceMeters / 1000.0) / (durationSeconds / 3600.0);
+      if (speedKmH <= 15.0) {
+        timeFare = ((durationSeconds / 32).ceil() * 100 * complexSurchargeRatio).round();
+      }
+    }
+
+    double subtotal = (baseFare + distanceFare + timeFare).toDouble();
+
+    // 3) 심야할증 (시간대별 20% / 40%)
+    if (departureAt != null) {
+      final hour = departureAt.hour;
+      if (hour >= 23 || hour < 2) {
+        // 23:00 ~ 02:00 ➔ 40% 할증
+        subtotal *= 1.40;
+      } else if (hour == 22 || (hour >= 2 && hour < 4)) {
+        // 22:00 ~ 23:00, 02:00 ~ 04:00 ➔ 20% 할증
+        subtotal *= 1.20;
+      }
+    }
+
+    // 100원 단위 반올림
+    return ((subtotal + 50) ~/ 100) * 100;
+  }
+
+  /// 1. 카카오 길찾기 API (거리, 소요시간 구한 후 중형 택시 표 기준 요금 산출)
   static Future<RouteInfo?> getDirections({
     required double startLat,
     required double startLng,
     required double endLat,
     required double endLng,
+    DateTime? departureAt,
   }) async {
     if (kakaoRestApiKey.isNotEmpty &&
         kakaoRestApiKey != 'YOUR_KAKAO_REST_API_KEY') {
@@ -167,7 +219,6 @@ class KakaoNaviService {
             final summary = firstRoute['summary'];
             final distance = summary['distance'] as int? ?? 0;
             final duration = summary['duration'] as int? ?? 0;
-            final taxiFare = summary['fare']?['taxi'] as int? ?? 0;
 
             final List<List<double>> pathCoordinates = [];
             final sections = firstRoute['sections'] as List<dynamic>? ?? [];
@@ -183,10 +234,16 @@ class KakaoNaviService {
               }
             }
 
+            final calculatedFare = calculateMediumTaxiFare(
+              distanceMeters: distance,
+              durationSeconds: duration,
+              departureAt: departureAt,
+            );
+
             return RouteInfo(
               distanceMeters: distance,
               durationSeconds: duration,
-              taxiFare: taxiFare,
+              taxiFare: calculatedFare,
               path: pathCoordinates,
             );
           }
@@ -196,21 +253,26 @@ class KakaoNaviService {
       }
     }
 
-    // 카카오 API 키가 없거나 호출 실패 시 하버사인 기반 폴백
+    // 카카오 API 키가 없거나 호출 실패 시 하버사인 기반 거리 + 중형 택시 요금 산출
     final meters = _haversineMeters(startLat, startLng, endLat, endLng);
     final roadMeters = (meters * 1.35).round();
     final durationSec = math.max(180, (roadMeters / 8.3).round());
-    final extraMeters = math.max(0, roadMeters - 1600);
-    final estimatedFare = 4800 + ((extraMeters / 131).ceil() * 100);
+
+    final calculatedFare = calculateMediumTaxiFare(
+      distanceMeters: roadMeters,
+      durationSeconds: durationSec,
+      departureAt: departureAt,
+    );
+
     return RouteInfo(
       distanceMeters: roadMeters,
       durationSeconds: durationSec,
-      taxiFare: estimatedFare,
+      taxiFare: calculatedFare,
       path: const [],
     );
   }
 
-  /// 2. 카카오 Static Map 이미지 바이너리 다운로드 (초안의 Uri.https 마커 규격 적용)
+  /// 2. 카카오 Static Map 이미지 바이너리 다운로드
   static Future<Uint8List?> fetchStaticMapBytes({
     required double startLat,
     required double startLng,
