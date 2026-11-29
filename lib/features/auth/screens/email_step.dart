@@ -69,7 +69,10 @@ class _EmailStepState extends State<EmailStep> {
         children: [
           const Text('이미 계정이 있나요?', style: TextStyle(fontSize: 14, color: AuthColors.textSub)),
           TextButton(
-            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LoginScreen())),
+            // 로그인 화면에서 회원가입으로 들어왔으면 돌아가고, 아니면 로그인 화면을 연다
+            onPressed: () => Navigator.canPop(context)
+                ? Navigator.pop(context)
+                : Navigator.push(context, MaterialPageRoute(builder: (_) => const LoginScreen())),
             child: const Text(
               '로그인',
               style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AuthColors.primary),
