@@ -830,6 +830,17 @@ class _RideCardState extends State<_RideCard> {
     }
   }
 
+  bool get _isKnutRoute {
+    final from = widget.ride.from.trim();
+    final to = widget.ride.to.trim();
+    return from == '교통대 정문' ||
+        from == '교통대 후문 기숙사' ||
+        to == '교통대 정문' ||
+        to == '교통대 후문 기숙사' ||
+        from.contains('교통대') ||
+        to.contains('교통대');
+  }
+
   Future<void> _fetchFare() async {
     try {
       final fromSpot = await KakaoNaviService.findSpotByName(widget.ride.from);
@@ -841,6 +852,7 @@ class _RideCardState extends State<_RideCard> {
           endLat: toSpot.latitude,
           endLng: toSpot.longitude,
           departureAt: widget.ride.record.departureAt,
+          applyComplexSurcharge: !_isKnutRoute,
         );
         if (mounted && info != null && info.taxiFare > 0 && widget.ride.capacity > 0) {
           final perPerson = (info.taxiFare / widget.ride.capacity).round();
@@ -946,13 +958,34 @@ class _RideCardState extends State<_RideCard> {
             ),
             const SizedBox(height: 8),
             Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Icon(Icons.schedule, size: 14, color: Colors.grey),
-                const SizedBox(width: 4),
-                Text(
-                  ride.when,
-                  style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
+                Row(
+                  children: [
+                    const Icon(Icons.schedule, size: 14, color: Colors.grey),
+                    const SizedBox(width: 4),
+                    Text(
+                      ride.when,
+                      style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
+                    ),
+                  ],
                 ),
+                if (_isKnutRoute)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEFF4FF),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: const Text(
+                      '학생혜택',
+                      style: TextStyle(
+                        color: _primary,
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
               ],
             ),
             const Divider(height: 24),
@@ -1066,10 +1099,23 @@ class _RideDetailPageState extends State<_RideDetailPage> {
   RouteInfo? _routeInfo;
   Uint8List? _mapBytes;
   bool _isLoadingRoute = true;
+  late bool _isKnutStudentBenefit;
+
+  bool get _isKnutRoute {
+    final from = widget.ride.from.trim();
+    final to = widget.ride.to.trim();
+    return from == '교통대 정문' ||
+        from == '교통대 후문 기숙사' ||
+        to == '교통대 정문' ||
+        to == '교통대 후문 기숙사' ||
+        from.contains('교통대') ||
+        to.contains('교통대');
+  }
 
   @override
   void initState() {
     super.initState();
+    _isKnutStudentBenefit = _isKnutRoute;
     _fetchRouteAndMap();
   }
 
@@ -1079,6 +1125,7 @@ class _RideDetailPageState extends State<_RideDetailPage> {
     if (oldWidget.ride.id != widget.ride.id ||
         oldWidget.ride.from != widget.ride.from ||
         oldWidget.ride.to != widget.ride.to) {
+      _isKnutStudentBenefit = _isKnutRoute;
       _fetchRouteAndMap();
     }
   }
@@ -1098,6 +1145,7 @@ class _RideDetailPageState extends State<_RideDetailPage> {
           endLat: toSpot.latitude,
           endLng: toSpot.longitude,
           departureAt: widget.ride.record.departureAt,
+          applyComplexSurcharge: !(_isKnutRoute && _isKnutStudentBenefit),
         );
 
         mapBytes = await KakaoNaviService.fetchStaticMapBytes(
@@ -1484,13 +1532,117 @@ class _RideDetailPageState extends State<_RideDetailPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Row(
+                  Row(
                     children: [
-                      Icon(Icons.payments_outlined, color: _primary, size: 20),
-                      SizedBox(width: 8),
-                      Text(
+                      const Icon(Icons.payments_outlined, color: _primary, size: 20),
+                      const SizedBox(width: 8),
+                      const Text(
                         '요금 분담 안내',
                         style: TextStyle(color: _primary, fontWeight: FontWeight.bold, fontSize: 15),
+                      ),
+                      const Spacer(),
+                      if (_isKnutRoute && _isKnutStudentBenefit)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: _primary,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Text(
+                            '학생 혜택 적용 중',
+                            style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  // 교통대학생 복합할증 제외 토글 스위치
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFD6E2FF)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.school, size: 18, color: _primary),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                '교통대학생 복합할증 제외 혜택',
+                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.black87),
+                              ),
+                              Text(
+                                !_isKnutRoute
+                                    ? '교통대 통학 노선이 아니므로 혜택 미적용'
+                                    : _isKnutStudentBenefit
+                                        ? '시내 ↔ 교통대 복합할증(60%) 면제'
+                                        : '일반 승객 기준 (복합할증 60% 적용)',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: (_isKnutRoute && _isKnutStudentBenefit)
+                                      ? _primary
+                                      : Colors.grey.shade600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Switch(
+                          value: _isKnutRoute && _isKnutStudentBenefit,
+                          activeThumbColor: _primary,
+                          onChanged: !_isKnutRoute
+                              ? null
+                              : (val) {
+                                  setState(() {
+                                    _isKnutStudentBenefit = val;
+                                    if (_routeInfo != null) {
+                                      final updatedFare = KakaoNaviService.calculateMediumTaxiFare(
+                                        distanceMeters: _routeInfo!.distanceMeters,
+                                        durationSeconds: _routeInfo!.durationSeconds,
+                                        departureAt: widget.ride.record.departureAt,
+                                        applyComplexSurcharge: !val,
+                                      );
+                                      _routeInfo = RouteInfo(
+                                        distanceMeters: _routeInfo!.distanceMeters,
+                                        durationSeconds: _routeInfo!.durationSeconds,
+                                        taxiFare: updatedFare,
+                                        path: _routeInfo!.path,
+                                      );
+                                    }
+                                  });
+                                },
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.info_outline, size: 13, color: Colors.grey.shade600),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              '복합할증 면제 혜택은 출발/도착지가 교통대인 경우에만 적용됩니다.',
+                              style: TextStyle(color: Colors.grey.shade600, fontSize: 11, height: 1.3),
+                              textAlign: TextAlign.end,
+                            ),
+                            const SizedBox(height: 3),
+                            const Text(
+                              '탑승 시 기사님께 학생증(모바일 가능)을 보여주세요!',
+                              style: TextStyle(color: _primary, fontSize: 11, fontWeight: FontWeight.bold),
+                              textAlign: TextAlign.end,
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -1542,10 +1694,10 @@ class _RideDetailPageState extends State<_RideDetailPage> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  const Text(
+                  const SizedBox(height: 6),
+                  Text(
                     '참고용 금액이며, 실제 결제는 각자 진행합니다',
-                    style: TextStyle(color: Colors.grey, fontSize: 11),
+                    style: TextStyle(color: Colors.grey.shade500, fontSize: 11),
                   ),
                 ],
               ),
@@ -1743,6 +1895,17 @@ class _CreateRidePageState extends State<_CreateRidePage> {
     }
   }
 
+  bool get _isKnutRoute {
+    final from = _departureSpot?.name.trim() ?? '';
+    final to = _arrivalSpot?.name.trim() ?? '';
+    return from == '교통대 정문' ||
+        from == '교통대 후문 기숙사' ||
+        to == '교통대 정문' ||
+        to == '교통대 후문 기숙사' ||
+        from.contains('교통대') ||
+        to.contains('교통대');
+  }
+
   Future<void> _calculateKakaoFare() async {
     if (_departureSpot == null || _arrivalSpot == null) return;
     if (_departureSpot!.id == _arrivalSpot!.id) {
@@ -1770,6 +1933,7 @@ class _CreateRidePageState extends State<_CreateRidePage> {
         endLat: _arrivalSpot!.latitude,
         endLng: _arrivalSpot!.longitude,
         departureAt: departureAt,
+        applyComplexSurcharge: !_isKnutRoute,
       );
       if (mounted) {
         setState(() {
@@ -2157,6 +2321,7 @@ class _CreateRidePageState extends State<_CreateRidePage> {
                             _selectedDate = d;
                           });
                           _ensureValidTimeForSelectedDate();
+                          _calculateKakaoFare();
                         },
                         child: Container(
                           width: 54,
@@ -2220,7 +2385,10 @@ class _CreateRidePageState extends State<_CreateRidePage> {
                   slots: _timeSlots.where((t) => !_isTimePassed(t)).toList(),
                   value: _selectedTime,
                   enabled: !_busy,
-                  onChanged: (time) => setState(() => _selectedTime = time),
+                  onChanged: (time) {
+                    setState(() => _selectedTime = time);
+                    _calculateKakaoFare();
+                  },
                 ),
                 const SizedBox(height: 28),
 
@@ -2260,59 +2428,90 @@ class _CreateRidePageState extends State<_CreateRidePage> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     ),
                   )
-                      : Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      : Column(
                     children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
+                      if (_isKnutRoute) ...[
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFFD6E2FF)),
+                          ),
+                          child: const Row(
                             children: [
-                              const Icon(
-                                Icons.local_taxi,
-                                size: 16,
-                                color: _primary,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                '카카오 예상 택시비 약 ${NumberFormat('#,###').format(totalFare)}원',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.black87,
-                                  fontWeight: FontWeight.w600,
+                              Icon(Icons.school, size: 16, color: _primary),
+                              SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  '교통대학생 혜택 자동 적용 (복합할증 60% 면제)',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    color: _primary,
+                                  ),
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '거리: ${_calculatedRoute?.distanceKmString ?? "-"} · 시간: ${_calculatedRoute?.durationMinutesString ?? "-"}',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: Colors.grey.shade600,
-                            ),
-                          ),
-                        ],
-                      ),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
+                        ),
+                      ],
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            '완전 모집($_maxCapacity명) 시',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: Colors.grey.shade600,
-                            ),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.local_taxi,
+                                    size: 16,
+                                    color: _primary,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    '카카오 예상 택시비 약 ${NumberFormat('#,###').format(totalFare)}원',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: Colors.black87,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '거리: ${_calculatedRoute?.distanceKmString ?? "-"} · 시간: ${_calculatedRoute?.durationMinutesString ?? "-"}',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.grey.shade600,
+                                ),
+                              ),
+                            ],
                           ),
-                          Text(
-                            farePerPerson > 0
-                                ? '약 ${NumberFormat('#,###').format(farePerPerson)}원'
-                                : '정산 대기',
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
-                              color: _primary,
-                            ),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                '완전 모집($_maxCapacity명) 시',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.grey.shade600,
+                                ),
+                              ),
+                              Text(
+                                farePerPerson > 0
+                                    ? '약 ${NumberFormat('#,###').format(farePerPerson)}원'
+                                    : '정산 대기',
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                  color: _primary,
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),

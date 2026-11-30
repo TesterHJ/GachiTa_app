@@ -131,7 +131,7 @@ class KakaoNaviService {
   }
 
   /// 좌표를 기반으로 가장 가까운 실제 도로로 맵 매칭을 자동으로 수행한 후 주행 경로와 거리 계산
-  /// 중형 택시 운임 조정 기준 요금 계산 (2023.08.21 개정 충주시 중형택시 + 복합할증 60% 적용)
+  /// 중형 택시 운임 조정 기준 요금 계산 (2023.08.21 개정 충주시 중형택시 기준)
   /// - 기본운임: 1.8km(1,800m)까지 4,000원
   /// - 거리운임: 127m당 100원 (동↔읍면 1.8km 초과 시 +60% 복합할증 ➔ 127m당 160원)
   /// - 시간운임: 15km/h 이하 주행 시 32초당 100원 (+60% 복합할증 ➔ 32초당 160원)
@@ -140,7 +140,7 @@ class KakaoNaviService {
     required int distanceMeters,
     required int durationSeconds,
     DateTime? departureAt,
-    bool isTownToDong = true, // 교통대(대소원면 - 읍면) ↔ 시내(동지역) 노선 복합할증 적용
+    bool applyComplexSurcharge = true, // 복합할증 60% 적용 여부 (false 시 교통대 학생 복합할증 제외 혜택)
   }) {
     if (distanceMeters <= 0) return 0;
 
@@ -148,8 +148,8 @@ class KakaoNaviService {
     const int baseDistance = 1800;
     const int baseFare = 4000;
 
-    // 복합할증 60% 배수 (동↔읍면 이동 시 1.6배)
-    final double complexSurchargeRatio = isTownToDong ? 1.60 : 1.0;
+    // 복합할증 60% 적용 유무 (1.6배 vs 1.0배)
+    final double complexSurchargeRatio = applyComplexSurcharge ? 1.60 : 1.0;
 
     int distanceFare = 0;
     if (distanceMeters > baseDistance) {
@@ -158,7 +158,7 @@ class KakaoNaviService {
       distanceFare = (units * 100 * complexSurchargeRatio).round();
     }
 
-    // 2) 시간운임 (평균속도 15km/h 이하 정체 시 32초당 100원 × 복합할증 1.6)
+    // 2) 시간운임 (평균속도 15km/h 이하 정체 시 32초당 100원 × 복합할증 비율)
     int timeFare = 0;
     if (durationSeconds > 0 && distanceMeters > 0) {
       final speedKmH = (distanceMeters / 1000.0) / (durationSeconds / 3600.0);
@@ -169,9 +169,9 @@ class KakaoNaviService {
 
     double subtotal = (baseFare + distanceFare + timeFare).toDouble();
 
-    // 3) 심야할증 (시간대별 20% / 40%)
+    // 3) 심야할증 (시간대별 20% / 40%) - 학생 혜택 여부와 상관없이 심야시간대 적용
     if (departureAt != null) {
-      final hour = departureAt.hour;
+      final hour = departureAt.toLocal().hour;
       if (hour >= 23 || hour < 2) {
         // 23:00 ~ 02:00 ➔ 40% 할증
         subtotal *= 1.40;
@@ -192,6 +192,7 @@ class KakaoNaviService {
     required double endLat,
     required double endLng,
     DateTime? departureAt,
+    bool applyComplexSurcharge = true,
   }) async {
     if (kakaoRestApiKey.isNotEmpty &&
         kakaoRestApiKey != 'YOUR_KAKAO_REST_API_KEY') {
@@ -238,6 +239,7 @@ class KakaoNaviService {
               distanceMeters: distance,
               durationSeconds: duration,
               departureAt: departureAt,
+              applyComplexSurcharge: applyComplexSurcharge,
             );
 
             return RouteInfo(
@@ -262,6 +264,7 @@ class KakaoNaviService {
       distanceMeters: roadMeters,
       durationSeconds: durationSec,
       departureAt: departureAt,
+      applyComplexSurcharge: applyComplexSurcharge,
     );
 
     return RouteInfo(
