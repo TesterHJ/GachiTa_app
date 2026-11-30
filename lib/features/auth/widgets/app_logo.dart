@@ -2,37 +2,27 @@ import 'package:flutter/material.dart';
 
 import '../auth_colors.dart';
 
-/// 같이타 로고: 파란 둥근 사각형 안에 겹친 위치 핀 두 개 (흰색 · 노란색).
+/// 같이타 로고: 연한 파란 둥근 사각형 안에 파란 택시 (앱 아이콘과 같은 모양 · 색).
 class AppLogo extends StatelessWidget {
   const AppLogo({super.key, this.size = 96});
 
   final double size;
 
-  static const _yellow = Color(0xFFFFC93C);
+  // 앱 아이콘(android/app/src/main/res)과 같은 색
+  static const _background = Color(0xFFEEF1FF);
+  static const _glyph = Color(0xFF3B5BFD);
 
   @override
   Widget build(BuildContext context) {
-    final pin = size * 0.5;
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: AuthColors.primary,
+        color: _background,
         borderRadius: BorderRadius.circular(size * 0.26),
       ),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Transform.translate(
-            offset: Offset(-size * 0.12, -size * 0.04),
-            child: Icon(Icons.location_on, size: pin, color: Colors.white),
-          ),
-          Transform.translate(
-            offset: Offset(size * 0.13, size * 0.06),
-            child: Icon(Icons.location_on, size: pin, color: _yellow),
-          ),
-        ],
-      ),
+      alignment: Alignment.center,
+      child: Icon(Icons.local_taxi, size: size * 0.82, color: _glyph),
     );
   }
 }
