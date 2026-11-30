@@ -3414,10 +3414,12 @@ class GachiTaMyPage extends StatelessWidget {
     required this.onRatings,
     required this.onLogout,
     this.onAccount,
+    this.onSupport,
   });
   final CompanionController controller;
   final VoidCallback onKeywords, onBlocks, onSettings, onRatings;
   final VoidCallback? onAccount;
+  final VoidCallback? onSupport;
   final Future<void> Function() onLogout;
   @override
   Widget build(BuildContext context) {
@@ -3461,6 +3463,7 @@ class GachiTaMyPage extends StatelessWidget {
         onKeywords: onKeywords,
         onBlockedUsers: onBlocks,
         onNotificationSettings: onSettings,
+        onSupport: onSupport,
       ),
     );
   }
@@ -3477,6 +3480,7 @@ class _MyPage extends StatelessWidget {
     required this.onKeywords,
     required this.onBlockedUsers,
     required this.onNotificationSettings,
+    this.onSupport,
   });
   final CompanionController controller;
   final Future<void> Function() onLogout;
@@ -3487,6 +3491,7 @@ class _MyPage extends StatelessWidget {
   final VoidCallback onKeywords;
   final VoidCallback onBlockedUsers;
   final VoidCallback onNotificationSettings;
+  final VoidCallback? onSupport;
   @override
   Widget build(BuildContext context) => Column(
     children: [
@@ -3613,6 +3618,17 @@ class _MyPage extends StatelessWidget {
                 ],
               ),
             ),
+            if (onSupport != null) ...[
+              const SizedBox(height: 12),
+              Card(
+                child: _MenuRow(
+                  icon: Icons.support_agent_outlined,
+                  title: '고객센터',
+                  subtitle: '자주 묻는 질문 · 문의하기',
+                  onTap: onSupport!,
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             Card(
               child: _MenuRow(

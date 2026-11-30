@@ -19,6 +19,7 @@ import 'features/companion/screens.dart';
 import 'features/ride_flow/ride_flow_feature.dart';
 import 'ui/gachita_theme.dart';
 import 'ui/ride_pages.dart';
+import 'ui/support_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -93,6 +94,7 @@ enum _Page {
   create,
   chat,
   account,
+  support,
 }
 
 class GachiTaApp extends StatefulWidget {
@@ -728,6 +730,7 @@ class _GachiTaAppState extends State<GachiTaApp> with WidgetsBindingObserver {
         onRatings: () => _openRatings(),
         onLogout: _logout,
         onAccount: () => _go(_Page.account),
+        onSupport: () => _go(_Page.support),
       ),
       _Page.rating => GachiTaRatingPage(controller: _controller, onBack: _back, initialRideId: _ratingRideId),
       _Page.keywords => GachiTaKeywordPage(
@@ -752,6 +755,7 @@ class _GachiTaAppState extends State<GachiTaApp> with WidgetsBindingObserver {
       ),
       _Page.chat => _chat(),
       _Page.account => _account(),
+      _Page.support => GachiTaSupportPage(onBack: _back),
     };
   }
 
