@@ -597,7 +597,10 @@ class _RideChatPageState extends State<RideChatPage>
 
   Widget _boardingCard(RideFlowState state, RideFlowMember? me) {
     final waiting = state.members.where((m) => m.unresolved).toList();
-    final askable = waiting.where((m) => m.id != _me).toList();
+    // 확인하지 않은 사람의 탑승 여부는 방장만 체크한다 (서버 answer_absence도 방장만 허용).
+    final askable = _isHost
+        ? waiting.where((m) => m.id != _me).toList()
+        : <RideFlowMember>[];
     return _FlowCard(
       icon: Icons.directions_car_outlined,
       title: '출발 시간이에요',
@@ -634,7 +637,7 @@ class _RideChatPageState extends State<RideChatPage>
           const RideFlowNote(text: '참여자 정보를 확인하지 못했어요. 다시 불러와 주세요.')
         else if (me.noShow)
           const RideFlowNote(
-            text: '다른 참여자가 참여 안 함으로 기록했어요.',
+            text: '방장이 참여 안 함으로 기록했어요.',
             color: GachiTaTheme.danger,
           )
         else if (!me.boarded)
@@ -647,6 +650,10 @@ class _RideChatPageState extends State<RideChatPage>
                   ),
             icon: const Icon(Icons.check),
             label: const Text('탑승했어요'),
+          )
+        else if (!_isHost && waiting.isNotEmpty)
+          const RideFlowNote(
+            text: '아직 확인하지 않은 사람은 방장이 왔는지 확인해요.',
           )
         else
           for (final member in askable)

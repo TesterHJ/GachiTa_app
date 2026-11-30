@@ -199,7 +199,7 @@ class RideFlowRepository {
     'message_invalid': '메시지는 1~1000자로 입력해 주세요.',
     'boarding_closed': '출발 확인이 이미 끝났어요.',
     'boarding_not_open': '출발 시각이 되면 탑승을 확인할 수 있어요.',
-    'marked_absent': '다른 참여자가 참여 안 함으로 기록했어요.',
+    'marked_absent': '방장이 참여 안 함으로 기록했어요.',
     'answer_ineligible': '탑승을 확인한 참여자만 할 수 있어요.',
     'absence_invalid': '확인할 참여자를 다시 선택해 주세요.',
     'absence_resolved': '이미 확인된 참여자예요.',
