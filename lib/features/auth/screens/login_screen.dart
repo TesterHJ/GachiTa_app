@@ -3,12 +3,17 @@ import 'package:flutter/material.dart';
 import '../auth_colors.dart';
 import '../auth_config.dart';
 import '../auth_service.dart';
+import '../widgets/app_logo.dart';
 import '../widgets/form_widgets.dart';
 import '../widgets/primary_button.dart';
+import 'email_step.dart';
 import 'reset_password_screen.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  /// [isEntry]: 로그아웃 상태의 첫 화면으로 쓸 때 true. 뒤로 가기 버튼 대신 로고를 보여 준다.
+  const LoginScreen({super.key, this.isEntry = false});
+
+  final bool isEntry;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -47,14 +52,16 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.white,
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.white,
-        leading: IconButton(
-          icon: const Icon(Icons.chevron_left, size: 30, color: AuthColors.textStrong),
-          onPressed: () => Navigator.pop(context),
-        ),
-      ),
+      appBar: widget.isEntry
+          ? null
+          : AppBar(
+              backgroundColor: Colors.white,
+              surfaceTintColor: Colors.white,
+              leading: IconButton(
+                icon: const Icon(Icons.chevron_left, size: 30, color: AuthColors.textStrong),
+                onPressed: () => Navigator.pop(context),
+              ),
+            ),
       body: SafeArea(
         child: Column(
           children: [
@@ -64,8 +71,13 @@ class _LoginScreenState extends State<LoginScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      '다시 만나서\n반가워요',
+                    if (widget.isEntry) ...[
+                      const SizedBox(height: 28),
+                      const AppLogo(size: 64),
+                      const SizedBox(height: 24),
+                    ],
+                    Text(
+                      widget.isEntry ? '같이타에 오신 걸\n환영해요' : '다시 만나서\n반가워요',
                       style: TextStyle(fontSize: 26, height: 1.35, fontWeight: FontWeight.w800, color: AuthColors.textStrong),
                     ),
                     const SizedBox(height: 36),
@@ -108,8 +120,26 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
               child: PrimaryButton(label: '로그인', loading: _loading, onPressed: _canSubmit ? _login : null),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Text('아직 계정이 없나요?', style: TextStyle(fontSize: 14, color: AuthColors.textSub)),
+                  TextButton(
+                    onPressed: _loading
+                        ? null
+                        : () => Navigator.push(context, MaterialPageRoute(builder: (_) => const EmailStep())),
+                    child: const Text(
+                      '회원가입',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AuthColors.primary),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),

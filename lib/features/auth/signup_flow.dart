@@ -2,17 +2,40 @@ import 'package:flutter/material.dart';
 
 import 'auth_colors.dart';
 import 'auth_service.dart';
-import 'screens/email_step.dart';
+import 'screens/login_screen.dart';
 import 'screens/profile_step.dart';
+import 'widgets/app_logo.dart';
 import 'widgets/primary_button.dart';
 
 /// 로그아웃 상태에서 보여 줄 F-01 첫 화면.
+/// 로딩 화면을 잠깐 보여 준 뒤 로그인 화면으로 넘어가고, 회원가입은 로그인 화면 아래 버튼으로 들어간다.
 /// 팀 코드의 `TeamFeatureBindings(authenticationBuilder: (_) => const SignupFlow())` 에 연결한다.
-class SignupFlow extends StatelessWidget {
+class SignupFlow extends StatefulWidget {
   const SignupFlow({super.key});
 
   @override
-  Widget build(BuildContext context) => Theme(data: buildAuthTheme(), child: const EmailStep());
+  State<SignupFlow> createState() => _SignupFlowState();
+}
+
+class _SignupFlowState extends State<SignupFlow> {
+  bool _splash = true;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.delayed(const Duration(milliseconds: 1200), () {
+      if (mounted) setState(() => _splash = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Theme(
+    data: buildAuthTheme(),
+    child: AnimatedSwitcher(
+      duration: const Duration(milliseconds: 300),
+      child: _splash ? const AppSplash() : const LoginScreen(isEntry: true),
+    ),
+  );
 }
 
 /// 로그인은 됐지만 3단계(닉네임·비밀번호·약관)를 끝내지 않은 사용자를 붙잡아 두는 게이트.
@@ -45,7 +68,7 @@ class _SignupCompletionGateState extends State<SignupCompletionGate> {
     return FutureBuilder<bool>(
       future: _completed,
       builder: (context, snap) {
-        if (snap.connectionState != ConnectionState.done) return const _AuthApp(home: _Splash());
+        if (snap.connectionState != ConnectionState.done) return const _AuthApp(home: AppSplash());
         if (snap.hasError) {
           return _AuthApp(
             home: _Message(
@@ -74,22 +97,6 @@ class _AuthApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: buildAuthTheme(),
       home: home,
-    );
-  }
-}
-
-class _Splash extends StatelessWidget {
-  const _Splash();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Scaffold(
-      body: Center(
-        child: Text(
-          '같이타',
-          style: TextStyle(fontSize: 34, fontWeight: FontWeight.w900, color: AuthColors.textStrong),
-        ),
-      ),
     );
   }
 }
