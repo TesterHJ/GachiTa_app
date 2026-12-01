@@ -23,7 +23,6 @@ const _canvas = GachiTaTheme.canvas;
 const _line = GachiTaTheme.line;
 const _warning = Color(0xFFFF4848);
 const _danger = GachiTaTheme.danger;
-const _success = Color(0xFF1DB36B);
 
 String rideDateLabel(DateTime value) {
   final date = value.toLocal();
@@ -2678,12 +2677,10 @@ class GachiTaTripsPage extends StatelessWidget {
     required this.controller,
     required this.userId,
     required this.onOpenRide,
-    required this.onRatings,
   });
   final CompanionController controller;
   final String userId;
   final ValueChanged<RideRecord> onOpenRide;
-  final VoidCallback onRatings;
 
   @override
   Widget build(BuildContext context) {
@@ -2734,12 +2731,6 @@ class GachiTaTripsPage extends StatelessWidget {
         pastRides: pastRows.map((r) => _RideView(r, controller, userId)).toList(),
         waiting: waiting.map((r) => _RideView(r, controller, userId)).toList(),
         onOpenChat: (v) => onOpenRide(v.record),
-        onOpenRating: onRatings,
-        ratingTasks: controller.featureReady(CompanionFeature.profile)
-            ? snapshot!.ratingTasks
-            .where((t) => t.ride.ratingOpen(DateTime.now()))
-            .toList()
-            : const [],
       ),
     );
   }
@@ -2751,15 +2742,11 @@ class _TripsPage extends StatelessWidget {
     required this.pastRides,
     required this.waiting,
     required this.onOpenChat,
-    required this.onOpenRating,
-    required this.ratingTasks,
   });
   final List<_RideView> rides;
   final List<_RideView> pastRides;
   final List<_RideView> waiting;
   final ValueChanged<_RideView> onOpenChat;
-  final VoidCallback onOpenRating;
-  final List<RatingTask> ratingTasks;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -2801,24 +2788,6 @@ class _TripsPage extends StatelessWidget {
               ],
             ],
             const SizedBox(height: 8),
-            if (ratingTasks.any((task) => task.pending.isNotEmpty))
-              Card(
-                child: ListTile(
-                  leading: const CircleAvatar(
-                    backgroundColor: _primaryLight,
-                    child: Icon(Icons.star_outline, color: _primary),
-                  ),
-                  title: const Text(
-                    '함께 탄 사람을 평가해 주세요',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: Text(
-                    '평가할 사용자 ${ratingTasks.fold<int>(0, (n, t) => n + t.pending.length)}명',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: onOpenRating,
-                ),
-              ),
             const SizedBox(height: 16),
             Center(
               child: SizedBox(
@@ -3074,7 +3043,6 @@ class GachiTaChatShell extends StatelessWidget {
     required this.ride,
     required this.userId,
     required this.onBack,
-    required this.onRatings,
     this.onBoarding,
     this.onArrival,
     this.busy = false,
@@ -3082,7 +3050,7 @@ class GachiTaChatShell extends StatelessWidget {
   final CompanionController controller;
   final RideRecord ride;
   final String userId;
-  final VoidCallback onBack, onRatings;
+  final VoidCallback onBack;
   final VoidCallback? onBoarding, onArrival;
   final bool busy;
   @override
@@ -3100,7 +3068,6 @@ class GachiTaChatShell extends StatelessWidget {
       onBack: onBack,
       onDepart: busy || !boardingAllowed ? null : onBoarding,
       onArrive: busy || !departed ? null : onArrival,
-      onRate: onRatings,
     );
   }
 }
@@ -3113,7 +3080,6 @@ class _ChatPage extends StatelessWidget {
     required this.onBack,
     required this.onDepart,
     required this.onArrive,
-    required this.onRate,
   });
   final _RideView ride;
   final bool departed;
@@ -3121,7 +3087,6 @@ class _ChatPage extends StatelessWidget {
   final VoidCallback onBack;
   final VoidCallback? onDepart;
   final VoidCallback? onArrive;
-  final VoidCallback onRate;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -3208,12 +3173,6 @@ class _ChatPage extends StatelessWidget {
                         onPressed: arrived ? null : onArrive,
                         child: const Text('도착했어요'),
                       ),
-                      if (arrived)
-                        TextButton.icon(
-                          onPressed: onRate,
-                          icon: const Icon(Icons.star_outline),
-                          label: const Text('함께 탄 사람 평가하기'),
-                        ),
                     ],
                   ),
                 ),
@@ -3250,356 +3209,6 @@ class _ChatPage extends StatelessWidget {
         ),
       ),
     ],
-  );
-}
-
-class GachiTaRatingPage extends StatefulWidget {
-  const GachiTaRatingPage({
-    super.key,
-    required this.controller,
-    required this.onBack,
-    this.initialRideId,
-  });
-  final CompanionController controller;
-  final VoidCallback onBack;
-  final String? initialRideId;
-  @override
-  State<GachiTaRatingPage> createState() => _GachiTaRatingPageState();
-}
-
-class _GachiTaRatingPageState extends State<GachiTaRatingPage> {
-  String? _rideId;
-  final Map<String, Map<String, double>> _scores = {};
-  final Map<String, Set<String>> _blocks = {}, _confirmed = {};
-  late final Timer _timer;
-  @override
-  void initState() {
-    super.initState();
-    _rideId = widget.initialRideId;
-    _timer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer.cancel();
-    super.dispose();
-  }
-
-  Future<void> _submit(RatingTask task, List<UserSummary> users) async {
-    final c = widget.controller;
-    if (!task.ride.ratingOpen(DateTime.now()) || c.busy || c.loading) return;
-    final scores = _scores[task.ride.id] ?? {};
-    if (users.isEmpty || users.any((u) => !scores.containsKey(u.id))) return;
-    final inputs = users
-        .map(
-          (u) => RatingInput(
-        targetId: u.id,
-        halfUnits: (scores[u.id]! * 2).round(),
-        block:
-        c.featureReady(CompanionFeature.blocking) &&
-            (_blocks[task.ride.id]?.contains(u.id) ?? false),
-      ),
-    )
-        .toList();
-    final success = await c.perform(
-          () => c.repository.submitRatings(task.ride.id, inputs),
-    );
-    if (!mounted || !success) return;
-    setState(() {
-      _confirmed
-          .putIfAbsent(task.ride.id, () => {})
-          .addAll(users.map((u) => u.id));
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('평가를 보냈어요. 프로필 수치는 하루 1회 갱신돼요.')),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = widget.controller,
-        tasks = c.snapshot?.ratingTasks ?? <RatingTask>[];
-    final task = _rideId == null
-        ? tasks.firstOrNull
-        : tasks.where((t) => t.ride.id == _rideId).firstOrNull;
-    if (task == null) {
-      return _LiveFrame(
-        controller: c,
-        title: '함께 탄 사람 평가',
-        onBack: widget.onBack,
-        feature: CompanionFeature.profile,
-        child: Column(
-          children: [
-            _PageHeader(title: '함께 탄 사람 평가', onBack: widget.onBack),
-            const Expanded(child: _EmptyPage(message: '평가할 운행이 없어요.')),
-          ],
-        ),
-      );
-    }
-    final scores = _scores.putIfAbsent(task.ride.id, () => {});
-    final blocks = _blocks.putIfAbsent(task.ride.id, () => {});
-    final users = task.pending
-        .where((u) => !(_confirmed[task.ride.id]?.contains(u.id) ?? false))
-        .toList();
-    final enabled =
-        !c.busy && !c.loading && task.ride.ratingOpen(DateTime.now());
-    final deadline = task.ride.ratingDeadline;
-    return _LiveFrame(
-      controller: c,
-      title: '함께 탄 사람 평가',
-      onBack: widget.onBack,
-      feature: CompanionFeature.profile,
-      child: _RatingPage(
-        users: users,
-        scores: scores,
-        blockedUsers: {...blocks, ...?c.snapshot?.blockedIds},
-        submitted: task.targets.isNotEmpty && users.isEmpty,
-        heading: '${rideDateLabel(task.ride.departureAt)} 함께 탄 사람들을 평가해 주세요',
-        deadlineText: !task.ride.ratingOpen(DateTime.now())
-            ? '평가 기간이 종료됐어요.'
-            : deadline == null
-            ? '평가 기한 정보 없음'
-            : '평가 기한 ${rideDateLabel(deadline)} · 0.5점 단위로 선택할 수 있어요',
-        selector: tasks.length < 2
-            ? null
-            : DropdownButton<String>(
-          isExpanded: true,
-          value: task.ride.id,
-          items: tasks
-              .map(
-                (t) => DropdownMenuItem(
-              value: t.ride.id,
-              child: Text(
-                '${rideDateLabel(t.ride.departureAt)} · ${t.ride.from} → ${t.ride.to}',
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          )
-              .toList(),
-          onChanged: c.busy ? null : (id) => setState(() => _rideId = id),
-        ),
-        onBack: widget.onBack,
-        onScoreChanged: enabled
-            ? (id, score) => setState(() => scores[id] = score)
-            : null,
-        onBlockChanged: enabled && c.featureReady(CompanionFeature.blocking)
-            ? (id, value) => setState(() {
-          if (value) {
-            blocks.add(id);
-          } else {
-            blocks.remove(id);
-          }
-        })
-            : null,
-        alreadyBlocked: c.snapshot?.blockedIds ?? {},
-        onSubmit: enabled ? () => _submit(task, users) : null,
-      ),
-    );
-  }
-}
-
-class _RatingPage extends StatelessWidget {
-  const _RatingPage({
-    required this.users,
-    required this.heading,
-    required this.deadlineText,
-    required this.selector,
-    required this.alreadyBlocked,
-    required this.scores,
-    required this.blockedUsers,
-    required this.submitted,
-    required this.onBack,
-    required this.onScoreChanged,
-    required this.onBlockChanged,
-    required this.onSubmit,
-  });
-  final List<UserSummary> users;
-  final String heading, deadlineText;
-  final Widget? selector;
-  final Set<String> alreadyBlocked;
-  final Map<String, double> scores;
-  final Set<String> blockedUsers;
-  final bool submitted;
-  final VoidCallback onBack;
-  final void Function(String, double)? onScoreChanged;
-  final void Function(String, bool)? onBlockChanged;
-  final VoidCallback? onSubmit;
-
-  @override
-  Widget build(BuildContext context) {
-    final allRated =
-        users.isNotEmpty && users.every((u) => scores.containsKey(u.id));
-    return Column(
-      children: [
-        _PageHeader(title: '함께 탄 사람 평가', onBack: onBack),
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            children: [
-              ?selector,
-              Text(
-                heading,
-                style: const TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 5),
-              Text(
-                deadlineText,
-                style: const TextStyle(fontSize: 12, color: _muted),
-              ),
-              const SizedBox(height: 14),
-              if (users.isEmpty && !submitted)
-                const _EmptyPage(message: '함께 탑승한 평가 대상이 없어요.'),
-              if (submitted)
-                const _InfoBanner(
-                  icon: Icons.check_circle_outline,
-                  text: '평가를 보냈어요. 한 사람에게 한 번만 평가할 수 있어요.',
-                  color: _success,
-                )
-              else
-                for (final user in users)
-                  _RatingCard(
-                    name: user.name,
-                    score: scores[user.id] ?? 0,
-                    blocked: blockedUsers.contains(user.id),
-                    onScoreChanged: onScoreChanged == null
-                        ? null
-                        : (score) => onScoreChanged!(user.id, score),
-                    onBlockChanged:
-                    onBlockChanged == null ||
-                        alreadyBlocked.contains(user.id)
-                        ? null
-                        : (value) => onBlockChanged!(user.id, value),
-                  ),
-              const SizedBox(height: 8),
-              const Text(
-                '평가는 한 번만 보낼 수 있고, 프로필 수치는 하루 1회 갱신돼요.',
-                style: TextStyle(fontSize: 11, color: _muted),
-              ),
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
-          child: SizedBox(
-            width: double.infinity,
-            child: FilledButton(
-              onPressed: submitted || !allRated ? null : onSubmit,
-              child: Text(submitted ? '평가를 보냈어요' : '평가 보내기'),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _RatingCard extends StatelessWidget {
-  const _RatingCard({
-    required this.name,
-    required this.score,
-    required this.blocked,
-    required this.onScoreChanged,
-    required this.onBlockChanged,
-  });
-  final String name;
-  final double score;
-  final bool blocked;
-  final ValueChanged<double>? onScoreChanged;
-  final ValueChanged<bool>? onBlockChanged;
-  @override
-  Widget build(BuildContext context) => Card(
-    margin: const EdgeInsets.only(bottom: 10),
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const CircleAvatar(
-                backgroundColor: _primaryLight,
-                child: Icon(Icons.person, color: _primary),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      name,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    const Text(
-                      '함께 탄 사용자',
-                      style: TextStyle(fontSize: 11, color: _muted),
-                    ),
-                  ],
-                ),
-              ),
-              Text(
-                score == 0 ? '선택해 주세요' : score.toStringAsFixed(1),
-                style: const TextStyle(
-                  color: _primary,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          _HalfStarPicker(score: score, onChanged: onScoreChanged),
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            value: blocked,
-            onChanged: onBlockChanged == null
-                ? null
-                : (value) => onBlockChanged!(value ?? false),
-            title: const Text('이 사용자 차단하기', style: TextStyle(fontSize: 13)),
-            controlAffinity: ListTileControlAffinity.leading,
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-class _HalfStarPicker extends StatelessWidget {
-  const _HalfStarPicker({required this.score, required this.onChanged});
-  final double score;
-  final ValueChanged<double>? onChanged;
-  @override
-  Widget build(BuildContext context) => Row(
-    children: List.generate(5, (index) {
-      final full = score >= index + 1;
-      final half = !full && score >= index + 0.5;
-      return GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: onChanged == null
-            ? null
-            : (details) {
-          final halfTap = details.localPosition.dx < 21;
-          onChanged!(index + (halfTap ? 0.5 : 1.0));
-        },
-        child: SizedBox(
-          width: 42,
-          height: 42,
-          child: Icon(
-            full
-                ? Icons.star_rounded
-                : half
-                ? Icons.star_half_rounded
-                : Icons.star_outline_rounded,
-            color: _taxi,
-            size: 32,
-          ),
-        ),
-      );
-    }),
   );
 }
 
@@ -3662,6 +3271,7 @@ class GachiTaMyPage extends StatelessWidget {
         onKeywords: onKeywords,
         onBlockedUsers: onBlocks,
         onNotificationSettings: onSettings,
+        onRatings: onRatings,
         onSupport: onSupport,
       ),
     );
@@ -3679,6 +3289,7 @@ class _MyPage extends StatelessWidget {
     required this.onKeywords,
     required this.onBlockedUsers,
     required this.onNotificationSettings,
+    required this.onRatings,
     this.onSupport,
   });
   final CompanionController controller;
@@ -3690,6 +3301,7 @@ class _MyPage extends StatelessWidget {
   final VoidCallback onKeywords;
   final VoidCallback onBlockedUsers;
   final VoidCallback onNotificationSettings;
+  final VoidCallback onRatings;
   final VoidCallback? onSupport;
   @override
   Widget build(BuildContext context) => Column(
@@ -3791,6 +3403,15 @@ class _MyPage extends StatelessWidget {
             Card(
               child: Column(
                 children: [
+                  _MenuRow(
+                    icon: Icons.star_outline,
+                    title: '평가',
+                    subtitle: controller.featureReady(CompanionFeature.profile)
+                        ? '평가할 팟 ${pendingRatingTasks(controller.snapshot!.ratingTasks, DateTime.now()).length}개'
+                        : null,
+                    onTap: onRatings,
+                  ),
+                  const Divider(height: 1, indent: 54),
                   _MenuRow(
                     icon: Icons.sell_outlined,
                     title: '키워드 알림',
@@ -4202,7 +3823,7 @@ class GachiTaNoticesPage extends StatelessWidget {
   });
   final CompanionController controller;
   final Future<void> Function(String) onOpenRide;
-  final VoidCallback onRatings;
+  final ValueChanged<String> onRatings;
   final Future<void> Function(AppNotice)? onOpenNotice;
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
@@ -4227,6 +3848,7 @@ class GachiTaNoticesPage extends StatelessWidget {
             message:
             '${rideDateLabel(task.ride.departureAt)} · ${task.ride.from} → ${task.ride.to}',
             isRating: true,
+            onOpen: canChange ? () => onRatings(task.ride.id) : null,
             onDismiss: canChange
                 ? () => controller.dismissNotice(task.ride.id, 'rating') : null,
           ),
@@ -4250,7 +3872,13 @@ class GachiTaNoticesPage extends StatelessWidget {
                   () => controller.repository.readNotice(notice),
               feature: s?.notificationsInstalled == true ? CompanionFeature.notifications : CompanionFeature.keywords,
             );
-            if (success) await onOpenRide(notice.rideId);
+            if (success) {
+              if (notice.target == NoticeTarget.rating) {
+                onRatings(notice.rideId);
+              } else {
+                await onOpenRide(notice.rideId);
+              }
+            }
           },
         ),
     ].where((n) => s?.inboxState.visible(n.id, n.source, n.createdAt) ?? true).toList()
@@ -4264,7 +3892,6 @@ class GachiTaNoticesPage extends StatelessWidget {
       feature: s?.notificationsInstalled == true ? CompanionFeature.notifications : CompanionFeature.keywords,
       child: _NotificationsPage(
         notices: notices,
-        onOpenRating: onRatings,
         error: controller.inboxError,
         onRetry: controller.refreshInbox,
         busy: controller.inboxBusy,
@@ -4317,14 +3944,12 @@ class _FadingNoticeDismissibleState extends State<_FadingNoticeDismissible> {
 class _NotificationsPage extends StatelessWidget {
   const _NotificationsPage({
     required this.notices,
-    required this.onOpenRating,
     this.error,
     this.onRetry,
     this.onClear,
     this.busy = false,
   });
   final List<_NoticeView> notices;
-  final VoidCallback onOpenRating;
   final String? error;
   final VoidCallback? onRetry;
   final Future<bool> Function()? onClear;
@@ -4376,7 +4001,7 @@ class _NotificationsPage extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 9),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: busy ? null : notice.isRating ? onOpenRating : notice.onOpen,
+        onTap: busy ? null : notice.onOpen,
         child: Stack(
           children: [
             Padding(
@@ -4645,39 +4270,6 @@ class _PageHeader extends StatelessWidget {
           ),
         ),
         ?trailing,
-      ],
-    ),
-  );
-}
-
-class _InfoBanner extends StatelessWidget {
-  const _InfoBanner({
-    required this.icon,
-    required this.text,
-    required this.color,
-  });
-  final IconData icon;
-  final String text;
-  final Color color;
-  @override
-  Widget build(BuildContext context) => Container(
-    width: double.infinity,
-    padding: const EdgeInsets.all(12),
-    decoration: BoxDecoration(
-      color: color.withValues(alpha: 0.09),
-      borderRadius: BorderRadius.circular(12),
-    ),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(icon, size: 18, color: color),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            text,
-            style: TextStyle(fontSize: 12, color: color, height: 1.35),
-          ),
-        ),
       ],
     ),
   );

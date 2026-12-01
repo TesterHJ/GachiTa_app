@@ -33,7 +33,6 @@ class TeamRideContext {
     required this.userId,
     required this.onBack,
     required this.onRefresh,
-    required this.onRatings,
     this.profileController,
     this.onChatMessagesDisplayed,
   });
@@ -42,7 +41,6 @@ class TeamRideContext {
   final String userId;
   final VoidCallback onBack;
   final Future<void> Function() onRefresh;
-  final VoidCallback onRatings;
   final CompanionController? profileController;
 
   /// Server timestamp of the newest message rendered at the bottom of this chat.

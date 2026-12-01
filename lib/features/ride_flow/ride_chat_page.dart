@@ -577,14 +577,6 @@ class _RideChatPageState extends State<RideChatPage>
                 title: '운행이 끝났어요',
                 children: [
                   const RideFlowNote(text: '운행 종료 후 3일 안에 함께 탄 사람을 평가할 수 있어요.'),
-                  if (me != null && me.boarded) ...[
-                    const SizedBox(height: 12),
-                    FilledButton.icon(
-                      onPressed: widget.rideContext.onRatings,
-                      icon: const Icon(Icons.star_outline),
-                      label: const Text('함께 탄 사람 평가하기'),
-                    ),
-                  ],
                 ],
               ),
       RidePhase.cancelled => const _FlowCard(

@@ -171,7 +171,15 @@ class RatingTask {
   final Set<String> submittedUserIds;
   List<UserSummary> get pending =>
       targets.where((u) => !submittedUserIds.contains(u.id)).toList();
+
+  bool availableAt(DateTime now) => ride.ratingOpen(now) && pending.isNotEmpty;
 }
+
+List<RatingTask> pendingRatingTasks(Iterable<RatingTask> tasks, DateTime now) =>
+    tasks.where((task) => task.availableAt(now)).toList()..sort((a, b) {
+      final deadline = a.ride.ratingDeadline!.compareTo(b.ride.ratingDeadline!);
+      return deadline != 0 ? deadline : a.ride.id.compareTo(b.ride.id);
+    });
 
 class RatingInput {
   const RatingInput({
@@ -318,6 +326,26 @@ class FeatureSnapshot {
   final List<RatingTask> ratingTasks;
   final List<AppNotice> notices;
   final Map<String, ProfileStats> hostStats;
+
+  FeatureSnapshot withRatingTasks(List<RatingTask> tasks) => FeatureSnapshot(
+    account: account,
+    accountError: accountError,
+    profile: profile,
+    keywords: keywords,
+    keywordAlertsEnabled: keywordAlertsEnabled,
+    blockedUsers: blockedUsers,
+    rides: rides,
+    rideError: rideError,
+    companionStatus: companionStatus,
+    companionError: companionError,
+    featureErrors: featureErrors,
+    ratingTasks: tasks,
+    notices: notices,
+    hostStats: hostStats,
+    notificationsInstalled: notificationsInstalled,
+    notificationPreferences: notificationPreferences,
+    inboxState: inboxState,
+  );
   FeatureSnapshot withInbox({
     required List<AppNotice> notices,
     required NotificationPreferences preferences,

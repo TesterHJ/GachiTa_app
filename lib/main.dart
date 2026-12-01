@@ -19,6 +19,7 @@ import 'features/companion/screens.dart';
 import 'features/ride_flow/ride_flow_feature.dart';
 import 'ui/gachita_theme.dart';
 import 'ui/ride_pages.dart';
+import 'ui/rating_pages.dart';
 import 'ui/support_page.dart';
 
 Future<void> main() async {
@@ -86,6 +87,7 @@ enum _Page {
   notices,
   my,
   detail,
+  ratingTasks,
   rating,
   keywords,
   blocks,
@@ -419,9 +421,23 @@ class _GachiTaAppState extends State<GachiTaApp> with WidgetsBindingObserver {
   }
 
   void _openRatings([String? rideId]) {
+    final page = rideId == null ? _Page.ratingTasks : _Page.rating;
+    if (_page == page) {
+      setState(() => _ratingRideId = rideId);
+      return;
+    }
     _ratingRideId = rideId;
-    _go(_Page.rating);
+    _go(page);
   }
+
+  void _ratingSubmitted() => setState(() {
+    _ratingRideId = null;
+    while (_history.isNotEmpty &&
+        (_history.last == _Page.ratingTasks || _history.last == _Page.rating)) {
+      _history.removeLast();
+    }
+    _page = _Page.ratingTasks;
+  });
 
   Future<void> _requestJoin(RideRecord ride) async {
     final request = _joinHandler;
@@ -496,7 +512,6 @@ class _GachiTaAppState extends State<GachiTaApp> with WidgetsBindingObserver {
     controller: _controller,
     userId: widget.repository.userId,
     onOpenRide: _openRide,
-    onRatings: () => _openRatings(),
   )
       : GachiTaHomePage(
     controller: _controller,
@@ -562,7 +577,6 @@ class _GachiTaAppState extends State<GachiTaApp> with WidgetsBindingObserver {
     userId: widget.repository.userId,
     onBack: _back,
     onRefresh: _controller.refresh,
-    onRatings: () => _openRatings(),
     profileController: _controller,
     onChatMessagesDisplayed: (through) => _chatMessagesDisplayed(ride.id, through),
   );
@@ -647,7 +661,6 @@ class _GachiTaAppState extends State<GachiTaApp> with WidgetsBindingObserver {
       ride: ride,
       userId: widget.repository.userId,
       onBack: _back,
-      onRatings: () => _openRatings(),
       busy: _teamBusy,
       onBoarding: widget.teamFeatures.onConfirmBoarding == null
           ? null
@@ -720,7 +733,7 @@ class _GachiTaAppState extends State<GachiTaApp> with WidgetsBindingObserver {
         controller: _controller,
         onOpenRide: _openRideId,
         onOpenNotice: _openNotice,
-        onRatings: () => _openRatings(),
+        onRatings: (rideId) => _openRatings(rideId),
       ),
       _Page.my => GachiTaMyPage(
         controller: _controller,
@@ -732,7 +745,18 @@ class _GachiTaAppState extends State<GachiTaApp> with WidgetsBindingObserver {
         onAccount: () => _go(_Page.account),
         onSupport: () => _go(_Page.support),
       ),
-      _Page.rating => GachiTaRatingPage(controller: _controller, onBack: _back, initialRideId: _ratingRideId),
+      _Page.ratingTasks => GachiTaRatingTasksPage(
+        controller: _controller,
+        onBack: _back,
+        onOpenRating: (rideId) => _openRatings(rideId),
+      ),
+      _Page.rating => GachiTaRatingPage(
+        key: ValueKey(_ratingRideId),
+        controller: _controller,
+        onBack: _back,
+        rideId: _ratingRideId!,
+        onSubmitted: _ratingSubmitted,
+      ),
       _Page.keywords => GachiTaKeywordPage(
         controller: _controller,
         onBack: _back,

@@ -160,6 +160,32 @@ class CompanionController extends ChangeNotifier {
     return committed;
   }
 
+  Future<bool> submitRatings(String rideId, List<RatingInput> inputs) async {
+    final owner = repository.userId;
+    final submittedIds = inputs.map((input) => input.targetId).toSet();
+    final committed = await perform(
+      () => repository.submitRatings(rideId, inputs),
+    );
+    if (!committed || _disposed || owner != repository.userId) return false;
+    final current = snapshot;
+    if (current != null) {
+      // A successful write must stay submitted even when its refresh fails.
+      snapshot = current.withRatingTasks([
+        for (final task in current.ratingTasks)
+          if (task.ride.id == rideId)
+            RatingTask(
+              ride: task.ride,
+              targets: task.targets,
+              submittedUserIds: {...task.submittedUserIds, ...submittedIds},
+            )
+          else
+            task,
+      ]);
+      _emit();
+    }
+    return true;
+  }
+
   Future<bool> dismissNotice(
     String id,
     String source, {
