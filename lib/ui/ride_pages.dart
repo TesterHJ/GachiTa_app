@@ -832,12 +832,17 @@ class _RideCardState extends State<_RideCard> {
   bool get _isKnutRoute {
     final from = widget.ride.from.trim();
     final to = widget.ride.to.trim();
-    return from == '교통대 정문' ||
+    final isFromKnut = from == '교통대 정문' ||
         from == '교통대 후문 기숙사' ||
-        to == '교통대 정문' ||
-        to == '교통대 후문 기숙사' ||
+        from == '빽다방 충주교통대점' ||
         from.contains('교통대') ||
-        to.contains('교통대');
+        from.contains('빽다방');
+    final isToKnut = to == '교통대 정문' ||
+        to == '교통대 후문 기숙사' ||
+        to == '빽다방 충주교통대점' ||
+        to.contains('교통대') ||
+        to.contains('빽다방');
+    return (isFromKnut && !isToKnut) || (!isFromKnut && isToKnut);
   }
 
   Future<void> _fetchFare() async {
@@ -1103,12 +1108,17 @@ class _RideDetailPageState extends State<_RideDetailPage> {
   bool get _isKnutRoute {
     final from = widget.ride.from.trim();
     final to = widget.ride.to.trim();
-    return from == '교통대 정문' ||
+    final isFromKnut = from == '교통대 정문' ||
         from == '교통대 후문 기숙사' ||
-        to == '교통대 정문' ||
-        to == '교통대 후문 기숙사' ||
+        from == '빽다방 충주교통대점' ||
         from.contains('교통대') ||
-        to.contains('교통대');
+        from.contains('빽다방');
+    final isToKnut = to == '교통대 정문' ||
+        to == '교통대 후문 기숙사' ||
+        to == '빽다방 충주교통대점' ||
+        to.contains('교통대') ||
+        to.contains('빽다방');
+    return (isFromKnut && !isToKnut) || (!isFromKnut && isToKnut);
   }
 
   @override
@@ -1897,12 +1907,17 @@ class _CreateRidePageState extends State<_CreateRidePage> {
   bool get _isKnutRoute {
     final from = _departureSpot?.name.trim() ?? '';
     final to = _arrivalSpot?.name.trim() ?? '';
-    return from == '교통대 정문' ||
+    final isFromKnut = from == '교통대 정문' ||
         from == '교통대 후문 기숙사' ||
-        to == '교통대 정문' ||
-        to == '교통대 후문 기숙사' ||
+        from == '빽다방 충주교통대점' ||
         from.contains('교통대') ||
-        to.contains('교통대');
+        from.contains('빽다방');
+    final isToKnut = to == '교통대 정문' ||
+        to == '교통대 후문 기숙사' ||
+        to == '빽다방 충주교통대점' ||
+        to.contains('교통대') ||
+        to.contains('빽다방');
+    return (isFromKnut && !isToKnut) || (!isFromKnut && isToKnut);
   }
 
   Future<void> _calculateKakaoFare() async {
