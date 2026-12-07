@@ -420,7 +420,7 @@ class _GachiTaHomePageState extends State<GachiTaHomePage> {
                       });
                       Navigator.pop(ctx);
                     },
-                    child: const Text('전체 보기'),
+                    child: const Text('돌아가기'),
                   ),
                 ],
               ),
