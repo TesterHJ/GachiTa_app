@@ -1920,6 +1920,41 @@ class _CreateRidePageState extends State<_CreateRidePage> {
     return (isFromKnut && !isToKnut) || (!isFromKnut && isToKnut);
   }
 
+  void _updateFareForTimeChange() {
+    if (_calculatedRoute == null) {
+      _calculateKakaoFare();
+      return;
+    }
+
+    DateTime? departureAt;
+    if (_selectedTime != null) {
+      final parts = _selectedTime!.split(':');
+      departureAt = DateTime(
+        _selectedDate.year,
+        _selectedDate.month,
+        _selectedDate.day,
+        int.parse(parts[0]),
+        int.parse(parts[1]),
+      );
+    }
+
+    final newTaxiFare = KakaoNaviService.calculateMediumTaxiFare(
+      distanceMeters: _calculatedRoute!.distanceMeters,
+      durationSeconds: _calculatedRoute!.durationSeconds,
+      departureAt: departureAt,
+      applyComplexSurcharge: !_isKnutRoute,
+    );
+
+    setState(() {
+      _calculatedRoute = RouteInfo(
+        distanceMeters: _calculatedRoute!.distanceMeters,
+        durationSeconds: _calculatedRoute!.durationSeconds,
+        taxiFare: newTaxiFare,
+        path: _calculatedRoute!.path,
+      );
+    });
+  }
+
   Future<void> _calculateKakaoFare() async {
     if (_departureSpot == null || _arrivalSpot == null) return;
     if (_departureSpot!.id == _arrivalSpot!.id) {
@@ -2335,7 +2370,7 @@ class _CreateRidePageState extends State<_CreateRidePage> {
                             _selectedDate = d;
                           });
                           _ensureValidTimeForSelectedDate();
-                          _calculateKakaoFare();
+                          _updateFareForTimeChange();
                         },
                         child: Container(
                           width: 54,
@@ -2401,7 +2436,7 @@ class _CreateRidePageState extends State<_CreateRidePage> {
                   enabled: !_busy,
                   onChanged: (time) {
                     setState(() => _selectedTime = time);
-                    _calculateKakaoFare();
+                    _updateFareForTimeChange();
                   },
                 ),
                 const SizedBox(height: 28),
