@@ -3732,21 +3732,6 @@ class _KeywordPageState extends State<_KeywordPage> {
                     .toList(),
               ),
             const SizedBox(height: 22),
-            Card(
-              child: SwitchListTile(
-                value: widget.enabled,
-                activeThumbColor: _primary,
-                onChanged: widget.busy ? null : widget.onToggle,
-                title: const Text(
-                  '키워드 알림 전체 받기',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-                subtitle: const Text(
-                  '전체 알림과 개별 키워드가 모두 켜져 있어야 알림을 받아요.',
-                  style: TextStyle(fontSize: 12),
-                ),
-              ),
-            ),
           ],
         ),
       ),
