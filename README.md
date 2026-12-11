@@ -5,13 +5,16 @@
 
 ---
 
-## 📌 내가 담당한 핵심 기능 구현 (My Core Contributions)
+## 📌 담당한 핵심 기능 구현 (My Core Contributions)
 
 본 프로젝트에서 **팟 개설, 팟 상세 화면, 현재 팟/지난 팟 기간 필터링 관리, 카카오 맵 연동, 충주시 개정 택시 요금 계산 엔진 개발**을 총괄하여 구현하였습니다.
 
 ---
 
 ### 1. 🚕 충주시 개정 택시 요금 산출 엔진 (`KakaoNaviService.calculateMediumTaxiFare`)
+
+<img src="docs/screenshots/fare_calculation.png" width="320" alt="택시 요금 산출 화면" />
+
 * **2023.08.21 개정 충주시 중형택시 조례 요금 완전 구현**:
   - **기본운임**: 1.8km(1,800m)까지 **`4,000원`**
   - **거리운임**: 1.8km 초과 시 **`127m당 100원`**
@@ -25,6 +28,9 @@
 ---
 
 ### 2. 📝 동행팟 만들기 (`GachiTaCreateRidePage`)
+
+<img src="docs/screenshots/create_ride.png" width="320" alt="동행팟 만들기 화면" />
+
 * **직관적인 팟 생성 프로세스**:
   - 출발지, 도착지, 출발 날짜(오늘, 내일 등), 출발 시각(시간 휠), 모집 인원수(최대 4명) 설정.
 * **실시간 동적 요금 재계산 (`_updateFareForTimeChange`)**:
@@ -35,6 +41,9 @@
 ---
 
 ### 3. 🔍 팟 상세 화면 (`_RideDetailPage`)
+
+<img src="docs/screenshots/ride_detail.png" width="320" alt="팟 상세 화면" />
+
 * **카카오 Static Map API 및 경로 카드 연동**:
   - 출발지 ➔ 도착지 주행 거리(km), 예상 소요시간(분), 스타틱 지도를 동적으로 렌더링 (`fetchStaticMapBytes`).
 * **`교통대학생 복합할증 제외 혜택` ON/OFF 토글 스위치**:
@@ -48,6 +57,9 @@
 ---
 
 ### 4. 🚘 내 팟 (현재 팟 & 지난 팟 관리 / `_MyRidesPage`)
+
+<img src="docs/screenshots/my_rides.png" width="320" alt="내 팟 관리 화면" />
+
 * **현재 팟 유예 기간 (Active Grace Period)**:
   - 출발 시각(`departureAt`)이 지난 후에도 1시간 동안은 "참여 중(현재 팟)" 목록에 유지되도록 관리.
 * **지난 팟 목록 보기 바텀시트 (`_PastRidesBottomSheet`)**:
@@ -59,6 +71,9 @@
 ---
 
 ### 5. 🏠 홈 화면 팟 카드 (`_RideCard`)
+
+<img src="docs/screenshots/home_card.png" width="320" alt="홈 화면 팟 카드" />
+
 * **학생 혜택 자동 감지 뱃지**:
   - 교통대 통학 노선의 경우 카드가 로드될 때 자동으로 복합할증 60% 면제가 적용된 혜택가를 산출하고 우측 상단에 **`[학생혜택]`** 뱃지를 표시.
 
