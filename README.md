@@ -64,14 +64,14 @@
 
 ### 4. 🚘 내 팟 (현재 팟 & 지난 팟 관리 / `_MyRidesPage`)
 
-| 현재 참여 중인 팟 (my_ride1) | 지난 팟 목록 보기 바텀시트 (my_ride2) |
+| 현재 참여 중인 팟 (my_rides1) | 지난 팟 목록 보기 바텀시트 (my_rides2) |
 | :---: | :---: |
-| <img src="docs/screenshots/my_ride1.png" width="250" alt="현재 참여 중인 내 팟"> | <img src="docs/screenshots/my_ride2.png" width="250" alt="지난 팟 목록 바텀시트"> |
+| <img src="docs/screenshots/my_rides1.png" width="250" alt="현재 참여 중인 내 팟"> | <img src="docs/screenshots/my_rides2.png" width="250" alt="지난 팟 목록 바텀시트"> |
 
 * **현재 팟 유예 기간 (Active Grace Period)**:
-  - 출발 시각(`departureAt`)이 지난 후에도 1시간 동안은 "참여 중(현재 팟)" 목록에 유지되도록 관리 (`my_ride1.png`).
+  - 출발 시각(`departureAt`)이 지난 후에도 1시간 동안은 "참여 중(현재 팟)" 목록에 유지되도록 관리 (`my_rides1.png`).
 * **지난 팟 목록 보기 바텀시트 (`_PastRidesBottomSheet`)**:
-  - 출발 후 1시간이 지나거나 운행이 종료/취소된 지난 팟들을 하단 바텀시트에서 기간별로 필터링 조회 (`my_ride2.png`):
+  - 출발 후 1시간이 지나거나 운행이 종료/취소된 지난 팟들을 하단 바텀시트에서 기간별로 필터링 조회 (`my_rides2.png`):
     - **`최근 1주일`** (기본값)
     - **`최근 1개월`**
     - **`직접 선택`** (선택한 날짜 기준 ±15일 범위 탐색)
