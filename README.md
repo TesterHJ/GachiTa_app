@@ -7,33 +7,30 @@
 
 ## 📌 담당한 핵심 기능 구현 (My Core Contributions)
 
-본 프로젝트에서 **팟 개설, 팟 상세 화면, 현재 팟/지난 팟 기간 필터링 관리, 카카오 맵 연동, 충주시 개정 택시 요금 계산 엔진 개발**을 총괄하여 구현하였습니다.
+본 프로젝트에서 **홈 화면 팟 카드, 팟 개설, 팟 상세 화면, 현재 팟/지난 팟 기간 필터링 관리, 카카오 맵 연동, 택시 요금 계산 엔진 개발**을 총괄하여 구현하였습니다.
 
 ---
 
-### 1. 🚕 충주시 개정 택시 요금 산출 엔진 (`KakaoNaviService.calculateMediumTaxiFare`)
+### 1. 🏠 홈 화면 (`_RideCard`)
 
-| 팟 만들기: 혜택 적용 | 팟 만들기: 일반/혜택 미적용 | 팟 상세: 혜택 적용 (ON) | 팟 상세: 혜택 미적용 (OFF) |
-| :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/create_ride4.png" width="200" alt="팟 만들기 혜택 적용"> | <img src="docs/screenshots/create_ride5.png" width="200" alt="팟 만들기 혜택 미적용"> | <img src="docs/screenshots/ride_detail2.png" width="200" alt="팟 상세 혜택 적용 ON"> | <img src="docs/screenshots/ride_detail3.png" width="200" alt="팟 상세 혜택 미적용 OFF"> |
+<img src="docs/screenshots/home_card.png" width="300" alt="홈 화면 팟 카드" />
 
-* **2023.08.21 개정 충주시 중형택시 조례 요금 완전 구현**:
-  - **기본운임**: 1.8km(1,800m)까지 **`4,000원`**
-  - **거리운임**: 1.8km 초과 시 **`127m당 100원`**
-  - **정체 시간운임**: 평균 주행 속도 15km/h 이하 서행/정체 시 **`32초당 100원`** (동시병산제)
-* **시내 ↔ 읍/면 복합할증(60%) 계산 로직**:
-  - 대소원면(교통대) ↔ 동 지역(충주역, 버스터미널, 신연수동 등) 이동 시 1.8km 초과 구간에 대해 **`60% 복합할증(+1.6배)`** 계산 반영.
-* **시간대별 3단계 심야할증 & 타임존(UTC) 정밀 처리**:
-  - `22:00 ~ 23:00` (20%), `23:00 ~ 02:00` (40%), `02:00 ~ 04:00` (20%)
-  - DB 타임존(UTC)을 한국 로컬 시각(`departureAt.toLocal()`)으로 자동 전환하여 홈/상세/만들기 모든 화면에서 심야할증이 정밀 산출되도록 처리.
+* **학생 혜택 자동 감지 뱃지**:
+  - 교통대 통학 노선의 경우 카드가 로드될 때 자동으로 복합할증 60% 면제가 적용된 혜택가를 산출하고 우측 상단에 **`[학생혜택]`** 뱃지를 표시합니다.
 
 ---
 
-### 2. 📝 동행팟 만들기 (`GachiTaCreateRidePage`)
+### 2. 📝 동행팟 만들기 화면 (`GachiTaCreateRidePage`)
 
-| 초기 화면 (장소 미선택) | 장소 선택 과정 | 장소 선택 완료 | 혜택 적용 (복합할증 면제) | 일반 노선 (혜택 미적용) |
-| :---: | :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/create_ride1.png" width="180" alt="장소 미선택 초기화면"> | <img src="docs/screenshots/create_ride2.png" width="180" alt="장소 선택 모달"> | <img src="docs/screenshots/create_ride3.png" width="180" alt="장소 선택 완료"> | <img src="docs/screenshots/create_ride4.png" width="180" alt="교통대 혜택 적용"> | <img src="docs/screenshots/create_ride5.png" width="180" alt="일반 노선 미적용"> |
+#### [초기 및 장소 선택 화면]
+| 장소 미선택 초기화면 | 장소 선택 모달 | 장소 선택 완료 |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/create_ride1.png" width="220" alt="장소 미선택 초기화면"> | <img src="docs/screenshots/create_ride2.png" width="220" alt="장소 선택 모달"> | <img src="docs/screenshots/create_ride3.png" width="220" alt="장소 선택 완료"> |
+
+#### [혜택 적용 및 노선별 예상 요금]
+| 교통대 혜택 자동 적용 (복합할증 면제) | 일반 노선 (혜택 미적용) |
+| :---: | :---: |
+| <img src="docs/screenshots/create_ride4.png" width="250" alt="교통대 혜택 자동 적용"> | <img src="docs/screenshots/create_ride5.png" width="250" alt="일반 노선 미적용"> |
 
 * **직관적인 팟 생성 프로세스**:
   - 출발지, 도착지, 출발 날짜(오늘, 내일 등), 출발 시각(시간 휠), 모집 인원수(최대 4명) 설정.
@@ -62,7 +59,7 @@
 
 ---
 
-### 4. 🚘 내 팟 (현재 팟 & 지난 팟 관리 / `_MyRidesPage`)
+### 4. 🚘 내 팟 화면 (`_MyRidesPage`)
 
 | 현재 참여 중인 팟 (my_rides1) | 지난 팟 목록 보기 바텀시트 (my_rides2) |
 | :---: | :---: |
@@ -78,12 +75,21 @@
 
 ---
 
-### 5. 🏠 홈 화면 팟 카드 (`_RideCard`)
+### 5. 🚕 택시 요금 산출 (`KakaoNaviService.calculateMediumTaxiFare`)
 
-<img src="docs/screenshots/home_card.png" width="280" alt="홈 화면 팟 카드" />
+| 팟 만들기: 혜택 적용 | 팟 만들기: 혜택 미적용 | 팟 상세: 혜택 적용 (ON) | 팟 상세: 혜택 미적용 (OFF) |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/create_ride4.png" width="200" alt="팟 만들기 혜택 적용"> | <img src="docs/screenshots/create_ride5.png" width="200" alt="팟 만들기 혜택 미적용"> | <img src="docs/screenshots/ride_detail2.png" width="200" alt="팟 상세 혜택 적용 ON"> | <img src="docs/screenshots/ride_detail3.png" width="200" alt="팟 상세 혜택 미적용 OFF"> |
 
-* **학생 혜택 자동 감지 뱃지**:
-  - 교통대 통학 노선의 경우 카드가 로드될 때 자동으로 복합할증 60% 면제가 적용된 혜택가를 산출하고 우측 상단에 **`[학생혜택]`** 뱃지를 표시.
+* **2023.08.21 개정 충주시 중형택시 조례 요금 완전 구현**:
+  - **기본운임**: 1.8km(1,800m)까지 **`4,000원`**
+  - **거리운임**: 1.8km 초과 시 **`127m당 100원`**
+  - **정체 시간운임**: 평균 주행 속도 15km/h 이하 서행/정체 시 **`32초당 100원`** (동시병산제)
+* **시내 ↔ 읍/면 복합할증(60%) 계산 로직**:
+  - 대소원면(교통대) ↔ 동 지역(충주역, 버스터미널, 신연수동 등) 이동 시 1.8km 초과 구간에 대해 **`60% 복합할증(+1.6배)`** 계산 반영.
+* **시간대별 3단계 심야할증 & 타임존(UTC) 정밀 처리**:
+  - `22:00 ~ 23:00` (20%), `23:00 ~ 02:00` (40%), `02:00 ~ 04:00` (20%)
+  - DB 타임존(UTC)을 한국 로컬 시각(`departureAt.toLocal()`)으로 자동 전환하여 홈/상세/만들기 모든 화면에서 심야할증이 정밀 산출되도록 처리.
 
 ---
 
