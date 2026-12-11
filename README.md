@@ -1,116 +1,98 @@
-# 같이타(GachiTa) Flutter 공유본 — F-07·F-08·F-10
+# 🚕 같이타 (GachiTa) — 한국교통대학교 택시 동행 모바일 앱
 
-## 1. 적용 가이드
+> **한국교통대학교 학생들을 위한 지능형 택시 동행/카풀 서비스**  
+> 카카오 내비 API 기반의 정밀 택시 요금 산출, 충주시 택시 조례 복합/심야할증 연동, 교통대학생 할증 면제 혜택 비교, 내 팟 기간별 필터링 관리를 제공합니다.
 
-### 1.1 준비
-- Dart `^3.13.4`를 지원하는 Flutter SDK와 Android SDK를 설치하고 Android 기기 또는 에뮬레이터를 준비합니다. 
-- Supabase 공유본의 안내에 따라 DB와 F-08 푸시 설정을 준비합니다.
-- 실제 로그인 계정과, 같은 UUID를 사용하는 `profiles` 행을 준비합니다.
+---
 
-### 1.2 프로젝트 열기와 연결 설정
+## 📌 내가 담당한 핵심 기능 구현 (My Core Contributions)
 
-1. Flutter 공유 ZIP의 압축을 풉니다.
-2. Android Studio에서 **`pubspec.yaml`이 들어 있는 폴더**를 프로젝트로 엽니다.
-3. Android Studio의 **Terminal**을 열고 아래 명령을 실행합니다. 터미널은 **PowerShell 7**이어야 합니다. `$PSVersionTable.PSVersion`으로 현재 버전을 확인하세요.
-   ```powershell
-   Copy-Item config/development.example.json config/development.json
-   flutter pub get
-   ```
-   `Copy-Item`은 처음 한 번만 실행하세요. 이미 `development.json`이 있으면 다시 복사하지 않습니다.
-4. Supabase 대시보드에서 프로젝트를 열고 **Connect → Server** 탭에서 `SUPABASE_URL`과 `SUPABASE_PUBLISHABLE_KEY`를 복사해 `config/development.json`에 입력합니다.
-5. Firebase Console에 Android 패키지 `com.example.unilink`를 등록하고 `google-services.json`을 받습니다. Android Studio Terminal에서 다음 명령을 실행하면 Firebase 공개 설정이 `development.json`에 입력됩니다.
-   ```powershell
-   ./tool/import_firebase_android.ps1 -AndroidConfig 'google-services.json 파일 경로'
-   ```
+본 프로젝트에서 **팟 개설, 팟 상세 화면, 현재 팟/지난 팟 기간 필터링 관리, 카카오 맵 연동, 충주시 개정 택시 요금 계산 엔진 개발**을 총괄하여 구현하였습니다.
 
-### 1.3 실행
+---
 
-Android Studio Terminal에서 실행합니다.
-```powershell
-flutter run --dart-define-from-file=config/development.json
-```
+### 1. 🚕 충주시 개정 택시 요금 산출 엔진 (`KakaoNaviService.calculateMediumTaxiFare`)
+* **2023.08.21 개정 충주시 중형택시 조례 요금 완전 구현**:
+  - **기본운임**: 1.8km(1,800m)까지 **`4,000원`**
+  - **거리운임**: 1.8km 초과 시 **`127m당 100원`**
+  - **정체 시간운임**: 평균 주행 속도 15km/h 이하 서행/정체 시 **`32초당 100원`** (동시병산제)
+* **시내 ↔ 읍/면 복합할증(60%) 계산 로직**:
+  - 대소원면(교통대) ↔ 동 지역(충주역, 버스터미널, 신연수동 등) 이동 시 1.8km 초과 구간에 대해 **`60% 복합할증(+1.6배)`** 계산 반영.
+* **시간대별 3단계 심야할증 & 타임존(UTC) 정밀 처리**:
+  - `22:00 ~ 23:00` (20%), `23:00 ~ 02:00` (40%), `02:00 ~ 04:00` (20%)
+  - DB 타임존(UTC)을 한국 로컬 시각(`departureAt.toLocal()`)으로 자동 전환하여 홈/상세/만들기 모든 화면에서 심야할증이 정밀 산출되도록 처리.
 
-실제 계정으로 로그인한 뒤 **MY → 알림 설정 → 이 기기에서 푸시 알림 활성화**를 눌러 알림 권한을 허용하고 기기를 등록합니다.
+---
 
-### 1.4 기능 마이그레이션 미적용 시
+### 2. 📝 동행팟 만들기 (`GachiTaCreateRidePage`)
+* **직관적인 팟 생성 프로세스**:
+  - 출발지, 도착지, 출발 날짜(오늘, 내일 등), 출발 시각(시간 휠), 모집 인원수(최대 4명) 설정.
+* **실시간 동적 요금 재계산 (`_updateFareForTimeChange`)**:
+  - 출발 시각이나 날짜 변경 시, 화면이나 요금 카드 전체가 깜빡이거나 로딩되지 않고 **요금 숫자만 0.001초 만에 즉시 실시간 동적 전환**.
+* **교통대학생 혜택 안내 상자**:
+  - 출발지 또는 도착지가 교통대 거점일 경우 **`교통대학생 혜택 자동 적용 (복합할증 60% 면제)`** 안내 상자 자동 표기.
 
-- 공통 기반만 적용하면 F-07·F-08·F-10에 미적용 안내가 표시됩니다. 기능 마이그레이션을 적용한 뒤 다시 불러오기를 누르세요.
+---
 
+### 3. 🔍 팟 상세 화면 (`_RideDetailPage`)
+* **카카오 Static Map API 및 경로 카드 연동**:
+  - 출발지 ➔ 도착지 주행 거리(km), 예상 소요시간(분), 스타틱 지도를 동적으로 렌더링 (`fetchStaticMapBytes`).
+* **`교통대학생 복합할증 제외 혜택` ON/OFF 토글 스위치**:
+  - **스위치 ON (기본값)**: 복합할증(60%)이 면제된 시내 표준 최저가로 실시간 계산.
+  - **스위치 OFF**: 일반 승객 기준(복합할증 60% 포함) 요금으로 실시간 계산.
+  - 교통대 통학 노선이 아닌 노선은 스위치를 자동으로 비활성화(Disabled) 및 유의사항 노출.
+  - 카드 하단 안내 문구:
+    `ℹ️ 복합할증 면제 혜택은 출발/도착지가 교통대인 경우에만 적용됩니다.`
+    `탑승 시 기사님께 학생증(모바일 가능)을 보여주세요!`
 
-## 2. 전체 흐름 정리
+---
 
-### 앱 실행
+### 4. 🚘 내 팟 (현재 팟 & 지난 팟 관리 / `_MyRidesPage`)
+* **현재 팟 유예 기간 (Active Grace Period)**:
+  - 출발 시각(`departureAt`)이 지난 후에도 1시간 동안은 "참여 중(현재 팟)" 목록에 유지되도록 관리.
+* **지난 팟 목록 보기 바텀시트 (`_PastRidesBottomSheet`)**:
+  - 출발 후 1시간이 지나거나 운행이 종료/취소된 지난 팟들을 하단 바텀시트에서 기간별로 필터링 조회:
+    - **`최근 1주일`** (기본값)
+    - **`최근 1개월`**
+    - **`직접 선택`** (선택한 날짜 기준 ±15일 범위 탐색)
 
-```text
-main()
-→ 설정 확인
-→ Supabase 초기화
-→ SessionGate에서 로그인 확인
-→ GachiTaApp 생성
-→ initState()
-→ Controller와 푸시 서비스 생성
-→ 데이터 조회 시작
-→ build()
-→ 조회 중인 화면 표시
-→ 조회 결과로 상태 변경
-→ setState()
-→ build()
-→ 현재 화면 표시
-```
+---
 
-데이터 조회는 비동기로 진행됩니다. 조회 중에도 화면이 표시되며, 결과가 도착하면 화면을 갱신합니다.
+### 5. 🏠 홈 화면 팟 카드 (`_RideCard`)
+* **학생 혜택 자동 감지 뱃지**:
+  - 교통대 통학 노선의 경우 카드가 로드될 때 자동으로 복합할증 60% 면제가 적용된 혜택가를 산출하고 우측 상단에 **`[학생혜택]`** 뱃지를 표시.
 
-### 홈에서 팟 선택
+---
 
-```text
-팟 카드 누르기
-→ _openRide(ride)
-→ 선택한 팟 ID 저장
-→ _go(_Page.detail)
-→ setState()
-→ build()
-→ _body()
-→ _pageContent(_page)
-→ _detail()
-```
-
-### 알림 탭 선택
+## 📂 파일 및 디렉터리 구조 (Directory Structure)
 
 ```text
-하단의 알림 탭 누르기
-→ _goTab(index)
-→ _tab과 _page 변경
-→ 이전 화면 기록 초기화
-→ 데이터 새로고침 시작
-→ build()
-→ 키워드 알림과 동승자 평가 안내 표시
-→ 조회 결과로 화면 갱신
+lib/
+├── core/                         # 공통 핵심 서비스 및 요금 산출 엔진
+│   ├── app_config.dart           # 앱 런타임 환경 설정
+│   ├── kakao_navi_service.dart   # 카카오 내비/Static Map API & 충주시 개정 요금 계산 엔진
+│   ├── push_service.dart         # FCM/알림 푸시 서비스
+│   ├── session_gate.dart         # 사용자 인증 세션 바운더리
+│   └── team_features.dart        # 팀원 기능 바인딩 제어
+│
+├── features/                     # 도메인별 컨트롤러 및 리포지토리
+│   ├── auth/                     # 회원가입 및 로그인 모듈
+│   │   ├── screens/              # 로그인/회원가입 단계별 화면
+│   │   └── widgets/              # 인증 공통 위젯 (앱 로고 등)
+│   ├── companion/                # 동행팟 통합 컨트롤러 및 Supabase 데이터 모델
+│   │   ├── controller.dart       # 팟 상태 및 데이터 흐름 컨트롤러
+│   │   ├── models.dart           # RideRecord 및 사용자 모델
+│   │   ├── repositories.dart     # 리포지토리 인터페이스
+│   │   └── supabase_repository.dart # Supabase DB 연동 구현체
+│   └── ride_flow/                # 동행 주행 및 채팅 방장/동승자 페이지
+│       ├── ride_chat_page.dart   # 실시간 동행 채팅방
+│       └── ride_manage_page.dart # 팟 탑승자 관리 페이지
+│
+├── ui/                           # 주요 사용자 인터페이스 (UI)
+│   ├── gachita_theme.dart        # 서비스 테마 및 브랜드 컬러 디자인 시스템
+│   ├── rating_pages.dart         # 동승자 별점 평가 화면
+│   ├── ride_pages.dart           # 홈, 팟 개설, 팟 상세, 내 팟(현재/지난 팟) 메인 UI
+│   └── support_page.dart         # MY 탭 고객센터 화면
+│
+└── main.dart                     # 애플리케이션 엔트리포인트 및 글로벌 주입
 ```
-
-### 로그아웃
-
-```text
-MY에서 로그아웃 누르기
-→ 푸시 연결 정리 시도
-→ Supabase 로그아웃
-→ SessionGate가 인증 상태 변경 감지
-→ 로그인 화면 표시
-```
-
-### 주요 파일과 기능 연결
-
-| 파일 | 역할 |
-|---|---|
-| `lib/main.dart` | 앱 시작, 화면 이동, 데이터 갱신과 기능 연결 |
-| `lib/ui/ride_pages.dart` | 홈, 팟 상세, 알림 등 화면 구성 |
-| `lib/core/team_features.dart` | 추가 기능의 화면과 처리 함수를 연결하는 `TeamFeatureBindings` 정의 |
-
-팟 만들기와 대화방은 UI가 준비되어 있지만, 실제 처리와 메시지 조회에는 기능 연결이 필요합니다. 계정 관리는 별도 화면을 연결해야 합니다.
-
-## 핵심적으로 기억할 세 가지
-
-1. **`main()`은 앱을 시작합니다.**
-2. **`build()`는 현재 상태를 화면으로 표현합니다.**
-3. **사용자 조작이나 데이터 변경이 발생하면 상태를 바꾸고 화면을 다시 구성합니다.**
-
-현재 `main()`은 `GachiTaApp`에 `repository`와 `teamFeatures`를 전달합니다. **기본 실행 상태에서는 참여 신청 처리 함수가 연결되지 않아 신청 버튼이 비활성화**됩니다. 신청 기능은 `TeamFeatureBindings.onRequestJoin` 또는 `GachiTaApp.onRequestJoin`에 연결합니다. 둘 다 지정하면 `GachiTaApp.onRequestJoin`을 사용합니다.
