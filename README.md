@@ -13,7 +13,9 @@
 
 ### 1. 🚕 충주시 개정 택시 요금 산출 엔진 (`KakaoNaviService.calculateMediumTaxiFare`)
 
-<img src="docs/screenshots/fare_calculation.png" width="320" alt="택시 요금 산출 화면" />
+| 팟 만들기: 혜택 적용 | 팟 만들기: 일반/혜택 미적용 | 팟 상세: 혜택 적용 (ON) | 팟 상세: 혜택 미적용 (OFF) |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/create_ride4.png" width="200" alt="팟 만들기 혜택 적용"> | <img src="docs/screenshots/create_ride5.png" width="200" alt="팟 만들기 혜택 미적용"> | <img src="docs/screenshots/ride_detail2.png" width="200" alt="팟 상세 혜택 적용 ON"> | <img src="docs/screenshots/ride_detail3.png" width="200" alt="팟 상세 혜택 미적용 OFF"> |
 
 * **2023.08.21 개정 충주시 중형택시 조례 요금 완전 구현**:
   - **기본운임**: 1.8km(1,800m)까지 **`4,000원`**
@@ -29,26 +31,30 @@
 
 ### 2. 📝 동행팟 만들기 (`GachiTaCreateRidePage`)
 
-<img src="docs/screenshots/create_ride.png" width="320" alt="동행팟 만들기 화면" />
+| 초기 화면 (장소 미선택) | 장소 선택 과정 | 장소 선택 완료 | 혜택 적용 (복합할증 면제) | 일반 노선 (혜택 미적용) |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/create_ride1.png" width="180" alt="장소 미선택 초기화면"> | <img src="docs/screenshots/create_ride2.png" width="180" alt="장소 선택 모달"> | <img src="docs/screenshots/create_ride3.png" width="180" alt="장소 선택 완료"> | <img src="docs/screenshots/create_ride4.png" width="180" alt="교통대 혜택 적용"> | <img src="docs/screenshots/create_ride5.png" width="180" alt="일반 노선 미적용"> |
 
 * **직관적인 팟 생성 프로세스**:
   - 출발지, 도착지, 출발 날짜(오늘, 내일 등), 출발 시각(시간 휠), 모집 인원수(최대 4명) 설정.
 * **실시간 동적 요금 재계산 (`_updateFareForTimeChange`)**:
   - 출발 시각이나 날짜 변경 시, 화면이나 요금 카드 전체가 깜빡이거나 로딩되지 않고 **요금 숫자만 0.001초 만에 즉시 실시간 동적 전환**.
 * **교통대학생 혜택 안내 상자**:
-  - 출발지 또는 도착지가 교통대 거점일 경우 **`교통대학생 혜택 자동 적용 (복합할증 60% 면제)`** 안내 상자 자동 표기.
+  - 출발지 또는 도착지가 교통대 거점일 경우 **`교통대학생 혜택 자동 적용 (복합할증 60% 면제)`** 안내 상자 자동 표기 (`create_ride4.png`).
 
 ---
 
 ### 3. 🔍 팟 상세 화면 (`_RideDetailPage`)
 
-<img src="docs/screenshots/ride_detail.png" width="320" alt="팟 상세 화면" />
+| 팟 상세 메인 (ride_detail1) | 혜택 적용 스위치 ON (ride_detail2) | 혜택 미적용/일반 노선 (ride_detail3) |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/ride_detail1.png" width="220" alt="팟 상세 메인"> | <img src="docs/screenshots/ride_detail2.png" width="220" alt="스위치 ON 혜택 적용"> | <img src="docs/screenshots/ride_detail3.png" width="220" alt="스위치 OFF 혜택 미적용"> |
 
 * **카카오 Static Map API 및 경로 카드 연동**:
   - 출발지 ➔ 도착지 주행 거리(km), 예상 소요시간(분), 스타틱 지도를 동적으로 렌더링 (`fetchStaticMapBytes`).
 * **`교통대학생 복합할증 제외 혜택` ON/OFF 토글 스위치**:
-  - **스위치 ON (기본값)**: 복합할증(60%)이 면제된 시내 표준 최저가로 실시간 계산.
-  - **스위치 OFF**: 일반 승객 기준(복합할증 60% 포함) 요금으로 실시간 계산.
+  - **스위치 ON (기본값 / ride_detail2.png)**: 복합할증(60%)이 면제된 시내 표준 최저가로 실시간 계산.
+  - **스위치 OFF (ride_detail3.png)**: 일반 승객 기준(복합할증 60% 포함) 요금으로 실시간 계산.
   - 교통대 통학 노선이 아닌 노선은 스위치를 자동으로 비활성화(Disabled) 및 유의사항 노출.
   - 카드 하단 안내 문구:
     `ℹ️ 복합할증 면제 혜택은 출발/도착지가 교통대인 경우에만 적용됩니다.`
@@ -58,12 +64,14 @@
 
 ### 4. 🚘 내 팟 (현재 팟 & 지난 팟 관리 / `_MyRidesPage`)
 
-<img src="docs/screenshots/my_rides.png" width="320" alt="내 팟 관리 화면" />
+| 현재 참여 중인 팟 (my_ride1) | 지난 팟 목록 보기 바텀시트 (my_ride2) |
+| :---: | :---: |
+| <img src="docs/screenshots/my_ride1.png" width="250" alt="현재 참여 중인 내 팟"> | <img src="docs/screenshots/my_ride2.png" width="250" alt="지난 팟 목록 바텀시트"> |
 
 * **현재 팟 유예 기간 (Active Grace Period)**:
-  - 출발 시각(`departureAt`)이 지난 후에도 1시간 동안은 "참여 중(현재 팟)" 목록에 유지되도록 관리.
+  - 출발 시각(`departureAt`)이 지난 후에도 1시간 동안은 "참여 중(현재 팟)" 목록에 유지되도록 관리 (`my_ride1.png`).
 * **지난 팟 목록 보기 바텀시트 (`_PastRidesBottomSheet`)**:
-  - 출발 후 1시간이 지나거나 운행이 종료/취소된 지난 팟들을 하단 바텀시트에서 기간별로 필터링 조회:
+  - 출발 후 1시간이 지나거나 운행이 종료/취소된 지난 팟들을 하단 바텀시트에서 기간별로 필터링 조회 (`my_ride2.png`):
     - **`최근 1주일`** (기본값)
     - **`최근 1개월`**
     - **`직접 선택`** (선택한 날짜 기준 ±15일 범위 탐색)
@@ -72,7 +80,7 @@
 
 ### 5. 🏠 홈 화면 팟 카드 (`_RideCard`)
 
-<img src="docs/screenshots/home_card.png" width="320" alt="홈 화면 팟 카드" />
+<img src="docs/screenshots/home_card.png" width="280" alt="홈 화면 팟 카드" />
 
 * **학생 혜택 자동 감지 뱃지**:
   - 교통대 통학 노선의 경우 카드가 로드될 때 자동으로 복합할증 60% 면제가 적용된 혜택가를 산출하고 우측 상단에 **`[학생혜택]`** 뱃지를 표시.
